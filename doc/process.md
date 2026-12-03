@@ -8,6 +8,9 @@ Goal: create a plan for the day
 	- Email, discord, whatsapp, letters, ...
 - Rework past day logs into one for today
 	- &pim:IvyLee
+		- Move all items that are not fixed by date to today
+		- Keep at most 6 items
+		- Push other items into meronomy and check their prio
 	- Update `.config/champ/fui.zig` to `log:day`
 	- Review/update status
 	- Handle quick items
