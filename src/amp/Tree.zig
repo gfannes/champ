@@ -24,6 +24,7 @@ pub fn init(a: std.mem.Allocator) !Self {
         .a = a,
         .tree = .init(a),
     };
+    errdefer rv.tree.deinit();
     rv.root = try rv.tree.addChild(null);
     rv.root.data.init(a, "<ROOT>");
 

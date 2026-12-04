@@ -116,7 +116,6 @@ pub const App = struct {
                 cfg.cli.Mode.Lsp => {
                     var obj = Lsp{
                         .env = self.env,
-                        .config = &self.config,
                         .cli_args = &self.cli_args,
                     };
                     try obj.init();

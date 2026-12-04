@@ -30,6 +30,8 @@ Use `--output DIR` to set the export output directory.
 
 With `champ lsp` configured as a language server in Helix, press `Space S` to open the workspace symbol picker. Select a result and press Enter to jump to its declaration.
 
+Champ indexes files on disk. Saving in the editor or running the LSP `reload` command refreshes the index. Champ also refreshes it periodically to pick up changes made outside the editor.
+
 Start the query with an order filter. Separate any additional AMP query terms with spaces.
 
 | Query | Results |

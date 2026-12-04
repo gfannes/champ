@@ -21,14 +21,12 @@ pub const Error = error{
     UnexpectedFilenameFormat,
     ExpectedPosition,
     CouldNotLoadConfig,
-    ThreadNotRunning,
 };
 
 pub const Lsp = struct {
     const Self = @This();
 
     env: rubr.Env,
-    config: *const cfg.file.Config,
     cli_args: *const cfg.cli.Args,
 
     forest_pp: ForestPP = undefined,
@@ -57,48 +55,74 @@ pub const Lsp = struct {
 
         var count: usize = 0;
         var do_continue = true;
-        var init_ok = false;
         while (do_continue) : (count += 1) {
             std.log.info("[Iteration](count:{})", .{count});
 
             const request = try server.receive();
 
-            const forest, const mutex = try self.forest_pp.waitForPing();
-            defer mutex.unlock(self.env.io);
+            if (request.id == null) {
+                if (request.is("exit")) {
+                    do_continue = false;
+                } else if (request.is("textDocument/didSave") or request.is("workspace/didChangeWatchedFiles")) {
+                    self.forest_pp.requestReload();
+                } else if (!request.is("initialized") and !request.is("textDocument/didOpen") and
+                    !request.is("textDocument/didClose") and !request.is("textDocument/didChange"))
+                {
+                    std.log.warn("Unhandled notification '{s}'", .{request.method});
+                }
+                continue;
+            }
 
             const dto = lsp.dto;
-            if (request.id) |_| {
-                if (request.is("initialize")) {
-                    const triggerCharacters = [_][]const u8{"&"};
-                    const result = dto.InitializeResult{
-                        .capabilities = dto.ServerCapabilities{
-                            .textDocumentSync = dto.ServerCapabilities.TextDocumentSyncOptions{},
-                            .completionProvider = dto.ServerCapabilities.CompletionOptions{ .triggerCharacters = &triggerCharacters },
-                            .documentSymbolProvider = true,
-                            .workspaceSymbolProvider = true,
-                            .definitionProvider = true,
-                            .declarationProvider = true,
-                            .implementationProvider = true,
-                            .typeDefinitionProvider = true,
-                            .referencesProvider = true,
-                            .codeActionProvider = true,
-                            .executeCommandProvider = .{ .commands = &.{ "reload", "extract" } },
-                            .workspace = dto.ServerCapabilities.Workspace{
-                                .workspaceFolders = dto.ServerCapabilities.Workspace.WorkspaceFolders{
-                                    .supported = true,
-                                },
+            if (request.is("initialize")) {
+                const triggerCharacters = [_][]const u8{"&"};
+                const result = dto.InitializeResult{
+                    .capabilities = dto.ServerCapabilities{
+                        .textDocumentSync = .{ .change = 0, .save = .{} },
+                        .completionProvider = dto.ServerCapabilities.CompletionOptions{ .triggerCharacters = &triggerCharacters },
+                        .documentSymbolProvider = true,
+                        .workspaceSymbolProvider = true,
+                        .definitionProvider = true,
+                        .declarationProvider = true,
+                        .implementationProvider = true,
+                        .typeDefinitionProvider = true,
+                        .referencesProvider = true,
+                        .codeActionProvider = true,
+                        .executeCommandProvider = .{ .commands = &.{ "reload", "extract" } },
+                        .workspace = dto.ServerCapabilities.Workspace{
+                            .workspaceFolders = dto.ServerCapabilities.Workspace.WorkspaceFolders{
+                                .supported = true,
                             },
                         },
-                        .serverInfo = dto.ServerInfo{
-                            // &:zig:build:info Couple this with info from build.zig.zon
-                            .name = "champ",
-                            .version = "0.0.1",
-                        },
-                    };
-                    try server.send(result);
-                } else if (request.is("shutdown")) {
+                    },
+                    .serverInfo = dto.ServerInfo{
+                        // &:zig:build:info Couple this with info from build.zig.zon
+                        .name = "champ",
+                        .version = "0.0.1",
+                    },
+                };
+                try server.send(result);
+            } else if (request.is("shutdown")) {
+                try server.send(null);
+            } else if (request.is("textDocument/codeAction")) {
+                const commands = [_]rubr.lsp.dto.Command{.{ .title = "reload", .command = "reload" }};
+                try server.send(&commands);
+            } else if (request.is("workspace/executeCommand")) {
+                const params = request.params orelse return error.ExpectedParams;
+                const command = params.command orelse return error.ExpectedCommand;
+                if (std.mem.eql(u8, command, "reload"))
+                    self.forest_pp.requestReload();
+                try server.send(null);
+            } else {
+                const snapshot = try self.forest_pp.acquire() orelse {
                     try server.send(null);
-                } else if (request.is("textDocument/definition")) {
+                    continue;
+                };
+                defer self.forest_pp.mutex.unlock(self.env.io);
+                const forest = &snapshot.forest;
+                const config = &snapshot.config;
+
+                if (request.is("textDocument/definition")) {
                     // &cleanup common func between textDocument/definition and textDocument/references
                     // &cleanup by moving some func to Chores
 
@@ -169,7 +193,7 @@ pub const Lsp = struct {
 
                     var plan = Plan{
                         .env = self.env,
-                        .config = self.config,
+                        .config = config,
                         .forest = forest,
                     };
                     defer plan.deinit();
@@ -338,7 +362,7 @@ pub const Lsp = struct {
                     var parts = std.mem.tokenizeScalar(u8, query, ' ');
                     if (parts.next()) |first| {
                         if (std.mem.startsWith(u8, first, "#")) {
-                            try server.send(try self.orderedSymbols(aa, forest, first[1..], parts));
+                            try server.send(try self.orderedSymbols(aa, forest, config, first[1..], parts));
                             continue;
                         }
                     }
@@ -370,7 +394,7 @@ pub const Lsp = struct {
                             try aps.append(aa_loop, try forest.amp_tree.ampPath(aa_loop, ancestor));
                         }
 
-                        try q.prepare(node.meta, self.config.default_worker, if (node.date_min) |date_min| date_min.date else null);
+                        try q.prepare(node.meta, config.default_worker, if (node.date_min) |date_min| date_min.date else null);
                         for (aps.items) |*ap|
                             try q.add(ap);
 
@@ -402,35 +426,11 @@ pub const Lsp = struct {
                     };
                     std.sort.block(dto.WorkspaceSymbol, workspace_symbols.items, {}, ByScore.call);
 
-                    const size = @min(workspace_symbols.items.len, self.config.lsp.max_array_size);
+                    const size = @min(workspace_symbols.items.len, config.lsp.max_array_size);
 
                     try server.send(workspace_symbols.items[0..size]);
-                } else if (request.is("textDocument/codeAction")) {
-                    const commands = [_]rubr.lsp.dto.Command{.{ .title = "reload", .command = "reload" }};
-                    try server.send(&commands);
-                } else if (request.is("workspace/executeCommand")) {
-                    const params = request.params orelse return error.ExpectedParams;
-                    const command = params.command orelse return error.ExpectedCommand;
-                    if (std.mem.eql(u8, command, "reload")) {
-                        // Force a reload, but do not wait for it
-                        self.forest_pp.reload_counter = 0;
-                    }
-                    try server.send(null);
                 } else {
                     std.log.warn("Unhandled request '{s}'", .{request.method});
-                }
-            } else {
-                if (request.is("textDocument/didOpen")) {
-                    // Nothing todo
-                } else if (request.is("textDocument/didChange")) {
-                    // Force a reload, but do not wait for it
-                    self.forest_pp.reload_counter = 0;
-                } else if (request.is("initialized")) {
-                    init_ok = true;
-                } else if (request.is("exit")) {
-                    do_continue = false;
-                } else {
-                    std.log.warn("Unhandled notification '{s}'", .{request.method});
                 }
             }
         }
@@ -440,6 +440,7 @@ pub const Lsp = struct {
         self: *const Self,
         a: std.mem.Allocator,
         forest: *const mero.Forest,
+        config: *const cfg.file.Config,
         minimum_text: []const u8,
         query_parts: std.mem.TokenIterator(u8, .scalar),
     ) ![]const lsp.dto.WorkspaceSymbol {
@@ -468,7 +469,7 @@ pub const Lsp = struct {
             if (has_filters) {
                 _ = scratch.reset(.retain_capacity);
                 const temporary = scratch.allocator();
-                try q.prepare(node.meta, self.config.default_worker, if (node.date_min) |date| date.date else null);
+                try q.prepare(node.meta, config.default_worker, if (node.date_min) |date| date.date else null);
                 const path = try forest.amp_tree.ampPath(temporary, id);
                 try q.add(&path);
                 for (node.ancestors.items[0..node.direct_ancestor_count]) |ancestor| {
@@ -483,7 +484,7 @@ pub const Lsp = struct {
         }
         std.sort.block(mero.Forest.DirectOrder, matches.items, forest, mero.Forest.directOrderLessThan);
 
-        const count = @min(matches.items.len, self.config.lsp.max_array_size);
+        const count = @min(matches.items.len, config.lsp.max_array_size);
         const symbols = try a.alloc(lsp.dto.WorkspaceSymbol, count);
         for (matches.items[0..count], symbols) |order, *symbol| {
             const source = forest.mero_tree.cptr(order.mero_id);
@@ -522,127 +523,141 @@ pub const Lsp = struct {
     }
 };
 
-pub const ForestPP = struct {
+const ForestPP = struct {
     const Self = @This();
+    const Snapshot = struct {
+        forest: mero.Forest,
+        config: cfg.file.Config,
+    };
 
     env: rubr.Env,
     cli_args: *const cfg.cli.Args,
-
+    config_path: rubr.fs.Path = undefined,
     config_loader: cfg.file.Loader = undefined,
 
     mutex: std.Io.Mutex = .init,
-
+    changed: std.Io.Condition = .init,
     thread: ?std.Thread = null,
-    quit_thread: bool = false,
+    quit: bool = false,
+    requested: u64 = 1,
+    completed: u64 = 0,
+    current: ?*Snapshot = null,
 
-    pp: [2]mero.Forest = undefined,
-    ping_is_first: bool = true,
-
-    reload_counter: usize = 0,
-
-    pub fn init(self: *Self) !void {
-        self.config_loader = cfg.file.Loader{ .env = self.env, .cli_args = self.cli_args };
-        for (&self.pp) |*forest| {
-            forest.* = .{ .env = self.env };
-            try forest.init();
-        }
-    }
-    pub fn deinit(self: *Self) void {
-        self.stopThread();
-        for (&self.pp) |*forest|
-            forest.deinit();
+    fn init(self: *Self) !void {
+        self.config_path = try self.cli_args.configPath();
+        self.config_loader = .{ .env = self.env, .cli_args = self.cli_args };
     }
 
-    // Unlock the mutex when finished working with forest
-    pub fn waitForPing(self: *Self) !struct { *mero.Forest, *std.Io.Mutex } {
-        while (true) {
-            {
-                try self.mutex.lock(self.env.io);
-                if (self.quit_thread) {
-                    self.mutex.unlock(self.env.io);
-                    return error.ThreadNotRunning;
-                }
-                const forest = self.ping();
-                if (forest.valid)
-                    return .{ forest, &self.mutex };
-                self.mutex.unlock(self.env.io);
-            }
-
-            try self.env.io.sleep(std.Io.Duration.fromMilliseconds(10), std.Io.Clock.real);
-            // std.Thread.sleep(_10_ms);
+    fn deinit(self: *Self) void {
+        const io = self.env.io;
+        if (self.thread) |thread| {
+            self.mutex.lockUncancelable(io);
+            self.quit = true;
+            self.changed.broadcast(io);
+            self.mutex.unlock(io);
+            thread.join();
         }
+        if (self.current) |snapshot|
+            self.destroySnapshot(snapshot);
     }
 
     fn startThread(self: *Self) !void {
-        self.stopThread();
-        self.quit_thread = false;
-        self.thread = try std.Thread.spawn(.{}, Self.call, .{self});
-    }
-    fn stopThread(self: *Self) void {
-        if (self.thread) |thr| {
-            self.mutex.lock(self.env.io) catch {};
-            self.quit_thread = true;
-            self.mutex.unlock(self.env.io);
-
-            thr.join();
-        }
-        self.thread = null;
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
     }
 
-    fn ping(self: *Self) *mero.Forest {
-        return &self.pp[if (self.ping_is_first) 0 else 1];
-    }
-    fn pong(self: *Self) *mero.Forest {
-        return &self.pp[if (self.ping_is_first) 1 else 0];
+    fn requestReload(self: *Self) void {
+        const io = self.env.io;
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.requested += 1;
+        self.changed.broadcast(io);
     }
 
-    fn call(self: *Self) !void {
-        const config_path = try self.cli_args.configPath();
+    // A non-null result holds the mutex until the request finishes using the snapshot.
+    fn acquire(self: *Self) !?*const Snapshot {
+        const io = self.env.io;
+        try self.mutex.lock(io);
+        errdefer self.mutex.unlock(io);
+
+        const requested = self.requested;
+        while (self.completed < requested)
+            try self.changed.wait(io, &self.mutex);
+        if (self.current) |snapshot|
+            return snapshot;
+
+        self.mutex.unlock(io);
+        return null;
+    }
+
+    fn destroySnapshot(self: *Self, snapshot: *Snapshot) void {
+        snapshot.forest.deinit();
+        self.env.a.destroy(snapshot);
+    }
+
+    fn reload(self: *Self, force: bool) !?*Snapshot {
+        const config_changed = try self.config_loader.loadFromFile(self.config_path.path(), .Config);
+        if (!force and !config_changed)
+            return null;
+
+        const config = self.config_loader.config orelse return error.CouldNotLoadConfig;
+        const snapshot = try self.env.a.create(Snapshot);
+        errdefer self.env.a.destroy(snapshot);
+        snapshot.* = .{ .forest = .{ .env = self.env }, .config = config };
+        try snapshot.forest.init();
+        errdefer snapshot.forest.deinit();
+        try snapshot.forest.load(&snapshot.config);
+        return snapshot;
+    }
+
+    fn run(self: *Self) void {
+        const io = self.env.io;
+        const poll_interval: std.Io.Duration = .fromSeconds(1);
+        const refresh_interval: std.Io.Duration = .fromSeconds(5 * 60);
+        var next_check = std.Io.Clock.awake.now(io);
+        var next_refresh = next_check;
+        var last_error: ?anyerror = null;
+
         while (true) {
-            var reload: bool = false;
-
+            self.mutex.lockUncancelable(io);
+            while (!self.quit and self.completed == self.requested and
+                std.Io.Clock.awake.now(io).nanoseconds < next_check.nanoseconds)
             {
-                try self.mutex.lock(self.env.io);
-                defer self.mutex.unlock(self.env.io);
-
-                if (self.quit_thread) {
-                    std.debug.print("Stopping Thread\n", .{});
-                    return;
-                }
-
-                if (!self.ping().valid)
-                    reload = true;
-
-                if (self.reload_counter == 0) {
-                    reload = true;
-                    // Reload every 5min
-                    self.reload_counter = 5 * 60 * 10;
-                } else {
-                    self.reload_counter -= 1;
-                }
+                self.changed.waitTimeout(io, &self.mutex, .{ .deadline = next_check.withClock(.awake) }) catch {};
             }
-
-            if (try self.config_loader.loadFromFile(config_path.path(), .Config)) {
-                std.debug.print("Loaded new config from '{s}'\n", .{config_path.path()});
-                reload = true;
+            if (self.quit) {
+                self.mutex.unlock(io);
+                return;
             }
+            const generation = self.requested;
+            const requested = generation != self.completed;
+            self.mutex.unlock(io);
 
-            if (reload) {
-                const config = self.config_loader.config orelse return error.CouldNotLoadConfig;
+            const now = std.Io.Clock.awake.now(io);
+            next_check = now.addDuration(poll_interval);
+            const periodic = now.nanoseconds >= next_refresh.nanoseconds;
+            const candidate = self.reload(requested or periodic or last_error != null);
+            var retired: ?*Snapshot = null;
 
-                const forest = self.pong();
-                try forest.reinit();
-                try forest.load(&config);
-
-                // Swap ping and pong
-                {
-                    try self.mutex.lock(self.env.io);
-                    defer self.mutex.unlock(self.env.io);
-                    self.ping_is_first = !self.ping_is_first;
+            self.mutex.lockUncancelable(io);
+            if (candidate) |snapshot| {
+                last_error = null;
+                if (snapshot) |fresh| {
+                    retired = self.current;
+                    self.current = fresh;
+                    next_refresh = std.Io.Clock.awake.now(io).addDuration(refresh_interval);
                 }
+            } else |err| {
+                if (last_error == null or last_error.? != @as(anyerror, err))
+                    std.log.err("Could not reload LSP forest: {}", .{err});
+                last_error = err;
             }
+            // A save received during this build still needs a subsequent build.
+            self.completed = generation;
+            self.changed.broadcast(io);
+            self.mutex.unlock(io);
 
-            try self.env.io.sleep(std.Io.Duration.fromMilliseconds(100), std.Io.Clock.real);
+            if (retired) |snapshot|
+                self.destroySnapshot(snapshot);
         }
     }
 };

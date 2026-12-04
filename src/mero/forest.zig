@@ -67,9 +67,9 @@ pub const Forest = struct {
         //         self.a = (self.maybe_fba orelse unreachable).allocator();
         //     }
         // }
+        self.amp_tree = try amp.Tree.init(self.env.a);
         self.aral = std.heap.ArenaAllocator.init(self.env.a);
         self.mero_tree = mero.Tree.init(self.env.a);
-        self.amp_tree = try amp.Tree.init(self.env.a);
     }
     pub fn deinit(self: *Self) void {
         var cb = struct {

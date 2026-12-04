@@ -141,9 +141,10 @@ pub const Loader = struct {
         if (self.tmp_content == null or self.tmp_content.?.len < size)
             self.tmp_content = try self.env.aa.allocSentinel(u8, size, 0);
 
-        try reader.interface.readSliceAll(self.tmp_content.?);
-
-        return try self.loadFromContent(self.tmp_content.?, what);
+        const buffer = self.tmp_content.?;
+        try reader.interface.readSliceAll(buffer[0..size]);
+        buffer.ptr[size] = 0;
+        return try self.loadFromContent(buffer[0..size :0], what);
     }
 
     // - Rework include extensions from 'md' to '.md'

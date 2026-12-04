@@ -1602,27 +1602,26 @@ pub const lsp = struct {
             self.content_length = null;
     
             var buffer: [1024]u8 = undefined;
-            var w = std.Io.Writer.fixed(&buffer);
-    
-            const size = try self.in.streamDelimiter(&w, '\r');
-    
-            const line = buffer[0..size];
-            if (self.log) |log| {
-                try log.print("[Line](size:{})(content:{s})\n", .{ size, line });
-                try log.flush();
+            while (true) {
+                var w = std.Io.Writer.fixed(&buffer);
+                const size = try self.in.streamDelimiter(&w, '\n');
+                _ = try self.in.takeByte();
+                if (size == 0 or buffer[size - 1] != '\r')
+                    return Error.CouldNotReadEOH;
+
+                const line = buffer[0 .. size - 1];
+                if (line.len == 0)
+                    break;
+                const colon = std.mem.findScalar(u8, line, ':') orelse return Error.UnexpectedKey;
+                if (std.ascii.eqlIgnoreCase(line[0..colon], "Content-Length")) {
+                    if (self.content_length != null)
+                        return Error.CouldNotReadContentLength;
+                    const value = std.mem.trim(u8, line[colon + 1 ..], " \t");
+                    self.content_length = std.fmt.parseInt(usize, value, 10) catch return Error.CouldNotReadContentLength;
+                }
             }
-    
-            var str = strng.Strange{ .content = line };
-    
-            if (str.popStr("Content-Length:")) {
-                _ = str.popMany(' ');
-                self.content_length = str.popInt(usize) orelse return Error.CouldNotReadContentLength;
-            } else return Error.UnexpectedKey;
-    
-            // Read the remaining "\r\n\r\n"
-            const slice = buffer[0..4];
-            try self.in.readSliceAll(slice);
-            if (!std.mem.eql(u8, slice, "\r\n\r\n")) return Error.CouldNotReadEOH;
+            if (self.content_length == null)
+                return Error.CouldNotReadContentLength;
         }
     
         fn readContent(self: *Self) !void {
@@ -1713,7 +1712,7 @@ pub const lsp = struct {
         
         pub const Request = struct {
             pub const Params = struct {
-                capabilities: ?ClientCapabilities = null,
+                capabilities: ?std.json.Value = null,
                 clientInfo: ?ClientInfo = null,
                 processId: ?usize = null,
                 rootPath: ?String = null,
@@ -1987,6 +1986,7 @@ pub const lsp = struct {
             pub const TextDocumentSyncOptions = struct {
                 openClose: ?bool = true,
                 change: ?u32 = 2,
+                save: ?struct { includeText: bool = false } = null,
             };
             pub const CompletionOptions = struct {
                 triggerCharacters: ?[]const String = null,
