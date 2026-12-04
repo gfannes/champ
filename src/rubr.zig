@@ -1,4 +1,4 @@
-// Output from `rake export[Env,strng,strings,naft,walker,slc,Log,idx,cli,datex,tree,lsp,fuzz,algo,opt,ansi,flush,fs,profile,fmt]` from https://github.com/gfannes/rubr from 2026-11-20
+// Output from `rake export[Env,strng,strings,naft,walker,slc,Log,idx,cli,datex,tree,lsp,fuzz,algo,opt,ansi,flush,fs,profile,fmt]` from https://github.com/gfannes/rubr from 2026-12-04
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -1608,7 +1608,7 @@ pub const lsp = struct {
                 _ = try self.in.takeByte();
                 if (size == 0 or buffer[size - 1] != '\r')
                     return Error.CouldNotReadEOH;
-
+    
                 const line = buffer[0 .. size - 1];
                 if (line.len == 0)
                     break;
