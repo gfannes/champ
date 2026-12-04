@@ -110,7 +110,7 @@ Support collecting, finding and walking information.
 		- '_metadata.md'
 	- [x] Process '_amp.md' first when processing a Folder
 		- [x] When collecting defs
-	- Rename existing '_.amp' and update Rust code
+	- Rename existing '_.amp'
 - [ ] Accept AMPs in source code comments if there is AMP data at the start
 
 # Find all references &&search

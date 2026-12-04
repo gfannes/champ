@@ -26,5 +26,5 @@
 
 ## Check for filesystem updates from time to time
 
-## Consider using [ratatui](https://ratatui.rs/) for TUI
+## Consider TUI widgets
 - Block, Calendar, List, Table, Tabs

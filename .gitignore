@@ -1,12 +1,5 @@
-.clangd
-compile_commands.json
 test/big/
 zig-out/
 .zig-cache/
 zig-pkg/
-build/
-.xmake/
 tmp/
-
-# Added by cargo
-target/

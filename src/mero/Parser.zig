@@ -979,10 +979,9 @@ test "mero.Parser.parse()" {
         },
         .{
             .content =
-            \\#include <iostream>
-            \\int main(){
-            \\  std::cout << "Hello world." << std::endl; // &todo: place real program here
-            \\return 0;
+            \\const std = @import("std");
+            \\pub fn main() void {
+            \\    std.debug.print("Hello world.\n", .{}); // &todo: place real program here
             \\}
             ,
             .language = .Cish,
