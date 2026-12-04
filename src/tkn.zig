@@ -97,21 +97,19 @@ pub const Tokenizer = struct {
     // &perf: It might be faster to prepare a few tokens and cache them
     // 355ms
     fn next_(self: *Self) ?Token {
-        // Note: storing a local Token and returning ?*Token is slower
-        var maybe_token: ?Token = null;
+        if (self.content.len == 0)
+            return null;
 
-        for (self.content, 0..) |ch, ix| {
-            const symbol = Symbol.from(ch);
-            if (maybe_token) |*token| {
-                if (symbol != token.symbol) {
-                    token.word.len = ix;
-                    self.content.ptr += token.word.len;
-                    self.content.len -= token.word.len;
-                    return maybe_token;
-                }
-            } else {
-                // Init maybe_token to contain all remaining content
-                maybe_token = Token{ .word = self.content, .symbol = symbol };
+        // Note: storing a local Token and returning ?*Token is slower
+        var token: Token = .{ .word = self.content, .symbol = Symbol.from(self.content[0]) };
+
+        for (1..self.content.len) |ix| {
+            const symbol = Symbol.from(self.content[ix]);
+            if (symbol != token.symbol) {
+                token.word.len = ix;
+                self.content.ptr += token.word.len;
+                self.content.len -= token.word.len;
+                return token;
             }
         }
 
@@ -119,7 +117,7 @@ pub const Tokenizer = struct {
         self.content.ptr += self.content.len;
         self.content.len = 0;
 
-        return maybe_token;
+        return token;
     }
 };
 
