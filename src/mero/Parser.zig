@@ -52,6 +52,7 @@ pub fn init(a: std.mem.Allocator, root_id: Tree.Id, tree: *Tree) !Self {
 }
 
 pub fn parse(self: *Self) !void {
+    // Parse into terms
     switch (self.language) {
         .Markdown => while (true) {
             if (try self.pop_section_node(self.root_id))
@@ -74,6 +75,7 @@ pub fn parse(self: *Self) !void {
         },
     }
 
+    // Collect row/col metadata and convert the text.ixr to text.slice
     var cb = struct {
         const My = @This();
 
@@ -88,9 +90,12 @@ pub fn parse(self: *Self) !void {
             n.content_rows.begin = my.row;
             n.content_cols.begin = my.col;
             switch (n.type) {
-                .text => |text| {
-                    for (text.terms.ixr.begin..text.terms.ixr.end) |term_ix| {
-                        const term = &my.terms[term_ix];
+                .text => |*text| {
+                    // my.terms is stable: we can convert from ixr to slice
+                    const ixr = text.terms.ixr;
+                    text.terms = .{ .slice = my.terms[ixr.begin..ixr.end] };
+
+                    for (text.terms.slice) |term| {
                         switch (term.kind) {
                             .Newline => {
                                 my.updateRow(term.word);

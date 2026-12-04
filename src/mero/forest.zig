@@ -93,7 +93,7 @@ pub const Forest = struct {
 
     pub fn load(self: *Self, config: *const cfg.file.Config) !void {
         var s: rubr.profile.Scope = .{ .a = self.env.a, .io = self.env.io };
-        try s.init(5);
+        try s.init(7);
         defer s.deinit();
 
         try s.start(.{ .ix = 0, .name = "loadGroves" });
@@ -104,19 +104,19 @@ pub const Forest = struct {
 
         for (config.groves) |cfg_grove| {
             if (strings.contains(u8, selected_groves, cfg_grove.name))
-                try self.loadGrove(&cfg_grove);
+                try self.loadGrove(&cfg_grove, &s);
         }
 
-        try s.mark(.{ .ix = 1, .name = "createDefs" });
+        try s.mark(.{ .ix = 3, .name = "createDefs" });
         try self.createDefs();
 
-        try s.mark(.{ .ix = 2, .name = "resolveAmps" });
+        try s.mark(.{ .ix = 4, .name = "resolveAmps" });
         try self.resolveAmps();
 
-        try s.mark(.{ .ix = 3, .name = "aggregateAmps" });
+        try s.mark(.{ .ix = 5, .name = "aggregateAmps" });
         try self.aggregateAmps();
 
-        try s.mark(.{ .ix = 4, .name = "aggregateData" });
+        try s.mark(.{ .ix = 6, .name = "aggregateData" });
         try self.amp_tree.aggregateData();
 
         try s.stop();
@@ -134,7 +134,7 @@ pub const Forest = struct {
         return null;
     }
 
-    fn loadGrove(self: *Self, cfg_grove: *const cfg.file.Grove) !void {
+    fn loadGrove(self: *Self, cfg_grove: *const cfg.file.Grove, ps_: *rubr.profile.Scope) !void {
         var cb = struct {
             const My = @This();
             const Stack = std.ArrayList(usize);
@@ -143,6 +143,7 @@ pub const Forest = struct {
             aa: std.mem.Allocator,
             cfg_grove: *const cfg.file.Grove,
             tree: *mero.Tree,
+            ps: *rubr.profile.Scope,
 
             node_stack: Stack = .empty,
             file_count: usize = 0,
@@ -237,31 +238,13 @@ pub const Forest = struct {
 
                             var parser = try mero.Parser.init(my.env.a, file_nid, my.tree);
                             try parser.parse();
-
-                            // Switch from Text.ixr to Text.terms
-                            const cb2 = struct {
-                                terms: []const mero.Term,
-                                pub fn call(my2: @This(), e: mero.Tree.Entry, before: bool) !void {
-                                    if (!before)
-                                        return;
-                                    var n2 = e.data;
-                                    switch (n2.type) {
-                                        .text => |*text| {
-                                            const ixr = text.terms.ixr;
-                                            text.terms = .{ .slice = my2.terms[ixr.begin..ixr.end] };
-                                        },
-                                        else => {},
-                                    }
-                                }
-                            }{ .terms = my.tree.cptr(file_nid).type.file.terms.items };
-                            try my.tree.dfs(file_nid, &cb2);
                         } else {
                             std.log.warn("Unsupported extension '{s}' for '{}' '{s}'", .{ my_ext, dir, filepath });
                         }
                     },
                 }
             }
-        }{ .env = self.env, .aa = self.aral.allocator(), .cfg_grove = cfg_grove, .tree = &self.mero_tree };
+        }{ .env = self.env, .aa = self.aral.allocator(), .cfg_grove = cfg_grove, .tree = &self.mero_tree, .ps = ps_ };
         defer cb.deinit();
 
         var dir = std.Io.Dir.openDirAbsolute(self.env.io, cfg_grove.filepath, .{}) catch |err| {
