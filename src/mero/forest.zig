@@ -93,7 +93,7 @@ pub const Forest = struct {
 
     pub fn load(self: *Self, config: *const cfg.file.Config) !void {
         var s: rubr.profile.Scope = .{ .a = self.env.a, .io = self.env.io };
-        try s.init(7);
+        try s.init(5);
         defer s.deinit();
 
         try s.start(.{ .ix = 0, .name = "loadGroves" });
@@ -104,19 +104,19 @@ pub const Forest = struct {
 
         for (config.groves) |cfg_grove| {
             if (strings.contains(u8, selected_groves, cfg_grove.name))
-                try self.loadGrove(&cfg_grove, &s);
+                try self.loadGrove(&cfg_grove);
         }
 
-        try s.mark(.{ .ix = 3, .name = "createDefs" });
+        try s.mark(.{ .ix = 1, .name = "createDefs" });
         try self.createDefs();
 
-        try s.mark(.{ .ix = 4, .name = "resolveAmps" });
+        try s.mark(.{ .ix = 2, .name = "resolveAmps" });
         try self.resolveAmps();
 
-        try s.mark(.{ .ix = 5, .name = "aggregateAmps" });
+        try s.mark(.{ .ix = 3, .name = "aggregateAmps" });
         try self.aggregateAmps();
 
-        try s.mark(.{ .ix = 6, .name = "aggregateData" });
+        try s.mark(.{ .ix = 4, .name = "aggregateData" });
         try self.amp_tree.aggregateData();
 
         try s.stop();
@@ -134,7 +134,7 @@ pub const Forest = struct {
         return null;
     }
 
-    fn loadGrove(self: *Self, cfg_grove: *const cfg.file.Grove, ps_: *rubr.profile.Scope) !void {
+    fn loadGrove(self: *Self, cfg_grove: *const cfg.file.Grove) !void {
         var cb = struct {
             const My = @This();
             const Stack = std.ArrayList(usize);
@@ -143,7 +143,6 @@ pub const Forest = struct {
             aa: std.mem.Allocator,
             cfg_grove: *const cfg.file.Grove,
             tree: *mero.Tree,
-            ps: *rubr.profile.Scope,
 
             node_stack: Stack = .empty,
             file_count: usize = 0,
@@ -236,6 +235,9 @@ pub const Forest = struct {
                                 }
                             }
 
+                            // &perf: parse in separate threads. Do take into account that this parser directly adds nodes to my.tree.
+                            // To make this work, parse into a local Tree and merge that later under lock.
+                            // Current performance: 1s for reading the data, 2.8s for parsing it: 3 threads should save 2.8s (out of a total of 3.9s).
                             var parser = try mero.Parser.init(my.env.a, file_nid, my.tree);
                             try parser.parse();
                         } else {
@@ -244,7 +246,7 @@ pub const Forest = struct {
                     },
                 }
             }
-        }{ .env = self.env, .aa = self.aral.allocator(), .cfg_grove = cfg_grove, .tree = &self.mero_tree, .ps = ps_ };
+        }{ .env = self.env, .aa = self.aral.allocator(), .cfg_grove = cfg_grove, .tree = &self.mero_tree };
         defer cb.deinit();
 
         var dir = std.Io.Dir.openDirAbsolute(self.env.io, cfg_grove.filepath, .{}) catch |err| {
