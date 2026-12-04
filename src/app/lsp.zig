@@ -335,6 +335,14 @@ pub const Lsp = struct {
                     defer aa_.deinit();
                     const aa = aa_.allocator();
 
+                    var parts = std.mem.tokenizeScalar(u8, query, ' ');
+                    if (parts.next()) |first| {
+                        if (std.mem.startsWith(u8, first, "#")) {
+                            try server.send(try self.orderedSymbols(aa, forest, first[1..], parts));
+                            continue;
+                        }
+                    }
+
                     var workspace_symbols = std.ArrayList(dto.WorkspaceSymbol).empty;
 
                     var q: qry.Query = .init(aa, try rubr.datex.Date.today(self.env.io));
@@ -426,6 +434,69 @@ pub const Lsp = struct {
                 }
             }
         }
+    }
+
+    fn orderedSymbols(
+        self: *const Self,
+        a: std.mem.Allocator,
+        forest: *const mero.Forest,
+        minimum_text: []const u8,
+        query_parts: std.mem.TokenIterator(u8, .scalar),
+    ) ![]const lsp.dto.WorkspaceSymbol {
+        const minimum = if (minimum_text.len == 0)
+            std.math.minInt(i32)
+        else
+            std.fmt.parseInt(i32, minimum_text, 10) catch return &.{};
+
+        var q: qry.Query = .init(a, null);
+        defer q.deinit();
+        var parts = query_parts;
+        const has_filters = parts.peek() != null;
+        while (parts.next()) |part|
+            try q.setup(part);
+
+        var scratch = std.heap.ArenaAllocator.init(self.env.a);
+        defer scratch.deinit();
+
+        var matches: std.ArrayList(mero.Forest.DirectOrder) = .empty;
+        for (forest.direct_orders.items) |order| {
+            if (order.value < minimum)
+                continue;
+            const source = forest.mero_tree.cptr(order.mero_id);
+            const id = source.amp_node orelse continue;
+            const node = forest.amp_tree.tree.cptr(id);
+            if (has_filters) {
+                _ = scratch.reset(.retain_capacity);
+                const temporary = scratch.allocator();
+                try q.prepare(node.meta, self.config.default_worker, if (node.date_min) |date| date.date else null);
+                const path = try forest.amp_tree.ampPath(temporary, id);
+                try q.add(&path);
+                for (node.ancestors.items[0..node.direct_ancestor_count]) |ancestor| {
+                    const ancestor_path = try temporary.create(amp.Path);
+                    ancestor_path.* = try forest.amp_tree.ampPath(temporary, ancestor);
+                    try q.add(ancestor_path);
+                }
+                if (q.distance() == null)
+                    continue;
+            }
+            try matches.append(a, order);
+        }
+        std.sort.block(mero.Forest.DirectOrder, matches.items, forest, mero.Forest.directOrderLessThan);
+
+        const count = @min(matches.items.len, self.config.lsp.max_array_size);
+        const symbols = try a.alloc(lsp.dto.WorkspaceSymbol, count);
+        for (matches.items[0..count], symbols) |order, *symbol| {
+            const source = forest.mero_tree.cptr(order.mero_id);
+            const first_line = source.content[0 .. std.mem.findScalar(u8, source.content, '\n') orelse source.content.len];
+            const uri_path: std.Uri.Component = .{ .raw = order.filepath };
+            const uri = try std.fmt.allocPrint(a, "file://{f}", .{std.fmt.alt(uri_path, .formatPath)});
+            const position: lsp.dto.Position = .{ .line = @intCast(order.row), .character = 0 };
+            symbol.* = .{
+                .name = try std.fmt.allocPrint(a, "{s} {s}", .{ order.tag, first_line }),
+                .location = .{ .uri = uri, .range = .{ .start = position, .end = position } },
+            };
+        }
+        return symbols;
     }
 
     // Converts a URI with format 'file:///home/geertf/a%20b.md' into '/home/geertf/a b.md'
@@ -526,6 +597,7 @@ pub const ForestPP = struct {
     }
 
     fn call(self: *Self) !void {
+        const config_path = try self.cli_args.configPath();
         while (true) {
             var reload: bool = false;
 
@@ -550,11 +622,6 @@ pub const ForestPP = struct {
                 }
             }
 
-            // &:zig:build:info Couple filename with build.zig.zon#name
-            var config_path = try rubr.fs.Path.home(self.env.envmap);
-            try config_path.add(".config");
-            try config_path.add("champ");
-            try config_path.add("config.zon");
             if (try self.config_loader.loadFromFile(config_path.path(), .Config)) {
                 std.debug.print("Loaded new config from '{s}'\n", .{config_path.path()});
                 reload = true;

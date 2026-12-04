@@ -10,12 +10,14 @@ const Error = error{
     ModeDoesNotSupportExtra,
     ExpectedNumber,
     ExpectedOrder,
+    OpenRequiresOrder,
 };
 
 pub const Mode = enum {
     Search,
     Lsp,
     Plan,
+    Order,
     Check,
     Perf,
     Export,
@@ -43,6 +45,8 @@ pub const Args = struct {
     details: u8 = 0,
     all: bool = false,
     output: ?[]const u8 = null,
+    open: bool = false,
+    number: ?usize = null,
     extra: Strings = undefined,
 
     args: rubr.cli.Args = undefined,
@@ -70,7 +74,12 @@ pub const Args = struct {
             } else if (arg.is("-g", "--grove")) {
                 if (self.args.pop()) |x|
                     try self.groves.append(self.env.aa, x.arg);
-            } else if (arg.is("-o", "--output")) {
+            } else if (arg.is("-o", "--open")) {
+                self.open = true;
+            } else if (arg.is("-n", "--number")) {
+                const count = self.args.pop() orelse return error.ExpectedNumber;
+                self.number = try count.as(usize);
+            } else if (arg.is("--output", "--output")) {
                 if (self.args.pop()) |x|
                     self.output = x.arg;
             } else if (arg.is("-l", "--log")) {
@@ -109,6 +118,8 @@ pub const Args = struct {
                     self.mode = .Export;
                 } else if (arg.is("pl", "plan")) {
                     self.mode = .Plan;
+                } else if (arg.is("order", "--order")) {
+                    self.mode = .Order;
                 } else if (arg.is("ch", "check")) {
                     self.mode = .Check;
                 } else if (arg.is("perf", "perf")) {
@@ -123,6 +134,27 @@ pub const Args = struct {
                 }
             }
         }
+        if (self.open and self.mode != .Order)
+            return error.OpenRequiresOrder;
+    }
+
+    pub fn configPath(self: Self) !rubr.fs.Path {
+        if (self.configfile) |filename| {
+            var path: rubr.fs.Path = undefined;
+            if (std.fs.path.isAbsolute(filename)) {
+                try path.set(filename);
+            } else {
+                path = try rubr.fs.Path.cwd(self.env.io);
+                try path.add(filename);
+            }
+            return path;
+        }
+
+        var path = try rubr.fs.Path.home(self.env.envmap);
+        try path.add(".config");
+        try path.add("champ");
+        try path.add("config.zon");
+        return path;
     }
 
     pub fn help(_: Self) []const u8 {
@@ -138,6 +170,9 @@ pub const Args = struct {
             "    -s  --scan           Scan\n" ++
             "    -P  --parse          Parse\n" ++
             "    -O  --max-order      Maximum order to show\n" ++
+            "    -o  --open           Open files from order in Helix\n" ++
+            "    -n  --number COUNT   Limit the number of files opened\n" ++
+            "        --output DIR     Output directory for export\n" ++
             "    -r  --reverse        Reverse\n" ++
             "    -a  --all        Show all\n" ++
             "    -d  --details        Details, more than one can be specified\n" ++
@@ -146,6 +181,7 @@ pub const Args = struct {
             "    se/search            Search\n" ++
             "    ex/export            Export\n" ++
             "    pl/plan              Plan\n" ++
+            "    order/--order        List explicitly declared orders\n" ++
             "    ch/check             Check [mero|amp|defs]\n" ++
             "    perf                 Performance tests\n" ++
             "    wbs                  Work breakdown structure\n" ++

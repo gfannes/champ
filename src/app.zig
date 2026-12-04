@@ -93,23 +93,7 @@ pub const App = struct {
         self.config_loader = cfg.file.Loader{ .env = self.env, .cli_args = &self.cli_args };
         const cfg_loader = &self.config_loader.?;
 
-        var config_path: rubr.fs.Path = undefined;
-
-        if (self.cli_args.configfile) |configfile| {
-            if (std.fs.path.isAbsolute(configfile)) {
-                try config_path.set(configfile);
-            } else {
-                config_path = try rubr.fs.Path.cwd(self.env.io);
-                try config_path.add(configfile);
-            }
-        } else {
-            // &:zig:build:info Couple filename with build.zig.zon#name
-            config_path = try rubr.fs.Path.home(self.env.envmap);
-            try config_path.add(".config");
-            try config_path.add("champ");
-            try config_path.add("config.zon");
-        }
-
+        const config_path = try self.cli_args.configPath();
         const filename = config_path.path();
         const ret = cfg_loader.loadFromFile(filename, .Config) catch |err| {
             std.log.err("Could not open '{s}': {}", .{ filename, err });
@@ -178,6 +162,17 @@ pub const App = struct {
                     try obj.call(self.cli_args.max_order, self.cli_args.extra.items, !self.cli_args.reverse);
                     try obj.show(self.cli_args.all, self.cli_args.details > 0);
                 },
+                cfg.cli.Mode.Order => {
+                    const forest = try self.loadForest();
+                    const orders = forest.direct_orders.items;
+                    std.sort.block(mero.Forest.DirectOrder, orders, @as(*const mero.Forest, forest), mero.Forest.directOrderLessThan);
+                    var entries = std.mem.reverseIterator(orders);
+                    while (entries.next()) |order| {
+                        try self.env.stdout.print("{s}:{}: {s}\n", .{ order.filepath, order.row + 1, order.tag });
+                    }
+                    if (self.cli_args.open)
+                        try self.openOrderFiles(orders);
+                },
                 cfg.cli.Mode.Check => {
                     const forest = try self.loadForest();
 
@@ -221,6 +216,38 @@ pub const App = struct {
                 },
             }
         } else return Error.ModeNotSet;
+    }
+
+    fn openOrderFiles(self: *Self, orders: []const mero.Forest.DirectOrder) !void {
+        var arena = std.heap.ArenaAllocator.init(self.env.a);
+        defer arena.deinit();
+        const a = arena.allocator();
+
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        var args: std.ArrayList([]const u8) = .empty;
+        try args.append(a, "hx");
+
+        const limit = self.cli_args.number orelse orders.len;
+        for (orders) |order| {
+            if (seen.count() == limit)
+                break;
+            const canonical = std.Io.Dir.realPathFileAbsoluteAlloc(self.env.io, order.filepath, a) catch |err| switch (err) {
+                error.OutOfMemory, error.Canceled => return err,
+                else => order.filepath,
+            };
+            const entry = try seen.getOrPut(a, canonical);
+            if (entry.found_existing)
+                continue;
+            try args.append(a, try std.fmt.allocPrint(a, "{s}:{}", .{ order.filepath, order.row + 1 }));
+        }
+        if (args.items.len == 1)
+            return;
+
+        try self.env.stdout.flush();
+        var editor = try std.process.spawn(self.env.io, .{ .argv = args.items });
+        defer editor.kill(self.env.io);
+        if (!(try editor.wait(self.env.io)).success())
+            return error.EditorFailed;
     }
 
     fn loadForest(self: *Self) !*mero.Forest {

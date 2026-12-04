@@ -1,4 +1,4 @@
-DONE &#0
+DONE
 - amp.Node (previously Chore) is
 	- Conceptually a location into the mero.Tree where amp data is found
 		- Might be a _list_ of locations in practice to support duplicate definitions (more than one) and unresolved dependencies (zero)
