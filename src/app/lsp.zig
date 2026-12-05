@@ -114,7 +114,7 @@ pub const Lsp = struct {
                     self.forest_pp.requestReload();
                 try server.send(null);
             } else {
-                const snapshot = try self.forest_pp.acquire() orelse {
+                const snapshot = self.forest_pp.acquire() orelse {
                     try server.send(null);
                     continue;
                 };
@@ -198,7 +198,9 @@ pub const Lsp = struct {
                     };
                     defer plan.deinit();
 
-                    var loader = cfg.file.Loader{ .env = self.env, .cli_args = self.cli_args };
+                    var loader_env = self.env;
+                    loader_env.aa = aaa;
+                    var loader = cfg.file.Loader{ .env = loader_env, .cli_args = self.cli_args };
 
                     var fui_config_path = try rubr.fs.Path.home(self.env.envmap);
                     try fui_config_path.add(".config");
@@ -573,15 +575,11 @@ const ForestPP = struct {
         self.changed.broadcast(io);
     }
 
+    // Use the last published snapshot while the worker builds its replacement.
     // A non-null result holds the mutex until the request finishes using the snapshot.
-    fn acquire(self: *Self) !?*const Snapshot {
+    fn acquire(self: *Self) ?*const Snapshot {
         const io = self.env.io;
-        try self.mutex.lock(io);
-        errdefer self.mutex.unlock(io);
-
-        const requested = self.requested;
-        while (self.completed < requested)
-            try self.changed.wait(io, &self.mutex);
+        self.mutex.lockUncancelable(io);
         if (self.current) |snapshot|
             return snapshot;
 
@@ -635,25 +633,23 @@ const ForestPP = struct {
             const now = std.Io.Clock.awake.now(io);
             next_check = now.addDuration(poll_interval);
             const periodic = now.nanoseconds >= next_refresh.nanoseconds;
-            const candidate = self.reload(requested or periodic or last_error != null);
-            var retired: ?*Snapshot = null;
-
-            self.mutex.lockUncancelable(io);
-            if (candidate) |snapshot| {
-                last_error = null;
-                if (snapshot) |fresh| {
-                    retired = self.current;
-                    self.current = fresh;
-                    next_refresh = std.Io.Clock.awake.now(io).addDuration(refresh_interval);
-                }
-            } else |err| {
+            const candidate = self.reload(requested or periodic or last_error != null) catch |err| update: {
                 if (last_error == null or last_error.? != @as(anyerror, err))
                     std.log.err("Could not reload LSP forest: {}", .{err});
                 last_error = err;
+                break :update null;
+            };
+            var retired: ?*Snapshot = null;
+
+            self.mutex.lockUncancelable(io);
+            if (candidate) |fresh| {
+                last_error = null;
+                retired = self.current;
+                self.current = fresh;
+                next_refresh = std.Io.Clock.awake.now(io).addDuration(refresh_interval);
             }
             // A save received during this build still needs a subsequent build.
             self.completed = generation;
-            self.changed.broadcast(io);
             self.mutex.unlock(io);
 
             if (retired) |snapshot|
