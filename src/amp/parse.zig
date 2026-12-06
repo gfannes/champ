@@ -90,7 +90,7 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
                 '>' => "forward",
                 '<' => "planned",
                 '-' => "canceled",
-                '~' => "assigned",
+                '@' => "assigned",
                 else => "unknown",
             };
             if (strange.popChar(']')) {
@@ -146,7 +146,7 @@ test "amp.parse" {
         .{ .repr = "[*]", .exp = "&_status:go" },
         .{ .repr = "[/]", .exp = "&_status:wip" },
         .{ .repr = "[x]", .exp = "&_status:done" },
-        .{ .repr = "[~]", .exp = "&_status:assigned" },
+        .{ .repr = "[@]", .exp = "&_status:assigned" },
         .{ .repr = "&2027", .exp = "&_date:20819" },
     };
 
