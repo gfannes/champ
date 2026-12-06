@@ -22,6 +22,15 @@ const Self = @This();
 pub const Part = struct {
     is_exclusive: bool = false,
     content: []const u8,
+    aliases: []const []const u8 = &.{},
+
+    pub fn matchesName(self: Part, name: []const u8) bool {
+        if (std.ascii.eqlIgnoreCase(self.content, name)) return true;
+        for (self.aliases) |alias| {
+            if (std.ascii.eqlIgnoreCase(alias, name)) return true;
+        }
+        return false;
+    }
 };
 const Parts = std.ArrayList(Part);
 

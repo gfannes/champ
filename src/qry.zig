@@ -31,16 +31,10 @@ pub const Query = struct {
             var parts = std.mem.splitScalar(u8, self.components, ':');
             while (parts.next()) |part| {
                 while (index < path.parts.items.len) {
-                    const component = path.parts.items[index].content;
+                    const component = path.parts.items[index];
                     index += 1;
-                    if (self.fuzzy) {
-                        var skipped: usize = 0;
-                        const dist = rubr.fuzz.distance(part, component, &skipped);
-                        if (skipped == 0) {
-                            score += dist;
-                            break;
-                        }
-                    } else if (std.mem.eql(u8, part, component)) {
+                    if (self.componentDistance(part, component)) |dist| {
+                        score += dist;
                         break;
                     }
                     if (self.absolute)
@@ -48,6 +42,23 @@ pub const Query = struct {
                 } else return null;
             }
             return score;
+        }
+
+        fn componentDistance(self: Mask, pattern: []const u8, component: amp.Path.Part) ?f64 {
+            if (!self.fuzzy) return if (component.matchesName(pattern)) 0 else null;
+            var best = fuzzyDistance(pattern, component.content);
+            for (component.aliases) |alias| {
+                if (fuzzyDistance(pattern, alias)) |score| {
+                    if (best == null or score < best.?) best = score;
+                }
+            }
+            return best;
+        }
+
+        fn fuzzyDistance(pattern: []const u8, name: []const u8) ?f64 {
+            var skipped: usize = 0;
+            const score = rubr.fuzz.distance(pattern, name, &skipped);
+            return if (skipped == 0) score else null;
         }
     };
 
@@ -239,7 +250,17 @@ pub const Query = struct {
                 .path => |mask| {
                     if (path == null)
                         path = try tree.ampPath(self.a, id);
-                    score += mask.distance(path.?) orelse return null;
+                    var best = mask.distance(path.?);
+                    if (best != 0) {
+                        for (tree.path_aliases.items) |alias| {
+                            var alternate = (try tree.pathViaAlias(self.a, id, alias)) orelse continue;
+                            defer alternate.deinit();
+                            if (mask.distance(alternate)) |dist| {
+                                if (best == null or dist < best.?) best = dist;
+                            }
+                        }
+                    }
+                    score += best orelse return null;
                 },
                 .order => |minimum| {
                     const order = meta.order orelse return null;

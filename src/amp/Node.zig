@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const Path = @import("Path.zig");
 const Meta = @import("Meta.zig");
 const Date = @import("Date.zig");
 
@@ -44,6 +45,7 @@ pub const Location = struct {
 
 a: std.mem.Allocator,
 name: ?[]const u8 = null,
+aliases: std.ArrayList([]const u8) = .empty,
 is_worker: bool = false,
 locations: std.ArrayList(Location) = .empty,
 def_count: usize = 0,
@@ -67,10 +69,17 @@ pub fn init(self: *Self, a: std.mem.Allocator, name: ?[]const u8) void {
 }
 
 pub fn deinit(self: *Self) void {
+    self.aliases.deinit(self.a);
     self.locations.deinit(self.a);
     self.ancestors.deinit(self.a);
     if (self.meta) |*meta|
         meta.deinit();
+}
+
+pub fn matchesName(self: Self, name: []const u8) bool {
+    const canonical = self.name orelse return false;
+    const part = Path.Part{ .content = canonical, .aliases = self.aliases.items };
+    return part.matchesName(name);
 }
 
 pub fn isDone(self: Self) bool {

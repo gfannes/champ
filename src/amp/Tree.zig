@@ -12,12 +12,18 @@ const Self = @This();
 const Tree = rubr.tree.Tree(Node);
 pub const Id = Tree.Id;
 
+pub const PathAlias = struct {
+    target: Id,
+    parts: []Path.Part,
+};
+
 a: std.mem.Allocator,
 tree: Tree,
 root: Tree.Entry = undefined,
 phony: Tree.Entry = undefined,
 
 names: std.ArrayList([]const u8) = .empty,
+path_aliases: std.ArrayList(PathAlias) = .empty,
 
 pub fn init(a: std.mem.Allocator) !Self {
     var rv: Self = .{
@@ -36,6 +42,8 @@ pub fn deinit(self: *Self) void {
     for (self.names.items) |name|
         self.a.free(name);
     self.names.deinit(self.a);
+    for (self.path_aliases.items) |alias| self.a.free(alias.parts);
+    self.path_aliases.deinit(self.a);
     for (self.tree.nodes.items) |*node|
         node.data.deinit();
     self.tree.deinit();
@@ -52,9 +60,91 @@ fn ampPath_(self: Self, ap: *Path, id: Tree.Id) !void {
     if (try self.tree.parent(id)) |parent| {
         if (parent.id != self.root.id and parent.id != self.phony.id)
             try self.ampPath_(ap, parent.id);
-        if (self.tree.cptr(id).name) |name|
-            try ap.parts.append(ap.a, .{ .content = name });
+        const node = self.tree.cptr(id);
+        if (node.name) |name|
+            try ap.parts.append(ap.a, .{ .content = name, .aliases = node.aliases.items });
     }
+}
+
+// Called after canonical definitions are built, so an alias cannot merge two sibling nodes.
+pub fn addNameAlias(self: *Self, id: Id, name: []const u8) !bool {
+    const parent = (try self.tree.parent(id)) orelse return false;
+    for (self.tree.childIds(parent.id)) |sibling| {
+        if (self.tree.cptr(sibling).matchesName(name)) return sibling == id;
+    }
+    const node = self.tree.ptr(id);
+    try node.aliases.append(self.a, try self.storeName(name));
+    return true;
+}
+
+pub fn addPathAlias(self: *Self, id: Id, path: Path) !bool {
+    var arena = std.heap.ArenaAllocator.init(self.a);
+    defer arena.deinit();
+    var spelling = path;
+    spelling.is_worker = false;
+    if (try self.resolve(spelling, null, arena.allocator())) |match|
+        return match.id == id and match.alternatives.len == 0;
+    for (self.path_aliases.items) |alias| {
+        if (alias.parts.len <= path.parts.items.len) continue;
+        for (alias.parts[0..path.parts.items.len], path.parts.items) |existing, proposed| {
+            if (!existing.matchesName(proposed.content)) break;
+        } else {
+            if (self.findChildPath(id, alias.parts[path.parts.items.len..])) |target| {
+                if (target != alias.target) return false;
+            }
+        }
+    }
+    const parts = try self.a.alloc(Path.Part, path.parts.items.len);
+    errdefer self.a.free(parts);
+    for (parts, path.parts.items) |*part, source|
+        part.* = .{ .content = try self.storeName(source.content) };
+    try self.path_aliases.append(self.a, .{ .target = id, .parts = parts });
+    return true;
+}
+
+fn findChildPath(self: Self, root: Id, parts: []const Path.Part) ?Id {
+    var parent = root;
+    for (parts) |part| {
+        for (self.tree.childIds(parent)) |child| {
+            if (self.tree.cptr(child).matchesName(part.content)) {
+                parent = child;
+                break;
+            }
+        } else return null;
+    }
+    return parent;
+}
+
+fn storeName(self: *Self, name: []const u8) ![]const u8 {
+    const stored = try std.ascii.allocLowerString(self.a, name);
+    errdefer self.a.free(stored);
+    try self.names.append(self.a, stored);
+    return stored;
+}
+
+pub fn pathViaAlias(self: Self, a: std.mem.Allocator, id: Id, alias: PathAlias) !?Path {
+    var cursor = id;
+    var descendants: usize = 0;
+    while (cursor != alias.target) : (descendants += 1) {
+        const parent = (try self.tree.parent(cursor)) orelse return null;
+        if (self.tree.cptr(cursor).name == null) return null;
+        cursor = parent.id;
+    }
+
+    var path = Path.init(a);
+    errdefer path.deinit();
+    path.is_worker = self.tree.cptr(id).is_worker;
+    try path.parts.resize(a, alias.parts.len + descendants);
+    @memcpy(path.parts.items[0..alias.parts.len], alias.parts);
+    cursor = id;
+    var index = path.parts.items.len;
+    while (index > alias.parts.len) {
+        index -= 1;
+        const node = self.tree.cptr(cursor);
+        path.parts.items[index] = .{ .content = node.name.?, .aliases = node.aliases.items };
+        cursor = (try self.tree.parent(cursor)).?.id;
+    }
+    return path;
 }
 
 pub fn addAbsolute(self: *Self, ap: Path, grove_id: usize, mero_id: mero.Tree.Id, filepath: []const u8, pos: ?filex.Pos) !Tree.Id {
@@ -106,8 +196,7 @@ fn addAbsolute_(self: *Self, root_node_id: Tree.Id, ap: Path, did_add: *bool) !T
         } else {
             // No match found: insert new node
             const entry = try self.tree.addChild(parent);
-            const name = try std.ascii.allocLowerString(self.a, part.content);
-            try self.names.append(self.a, name);
+            const name = try self.storeName(part.content);
             entry.data.init(self.a, name);
             did_add.* = true;
 
@@ -173,7 +262,7 @@ pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator
                 return;
             if (my.ap.is_worker and !entry.data.is_worker)
                 return;
-            const cost = my.fitCost(entry) orelse return;
+            const cost = my.bestFitCost(entry) orelse return;
             const candidate: Candidate = .{
                 .id = entry.id,
                 .same_grove = if (my.grove_id) |id| entry.data.definedInGrove(id) else false,
@@ -194,23 +283,64 @@ pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator
             my.tied.clearRetainingCapacity();
         }
 
-        fn fitCost(my: My, leaf: Tree.Entry) ?usize {
+        const Components = struct {
+            tree: *const Self,
+            next_id: ?Id,
+            alias: ?PathAlias,
+            prefix: []const Path.Part = &.{},
+
+            fn next(it: *Components) ?Path.Part {
+                if (it.next_id) |id| {
+                    if (it.alias) |alias| {
+                        if (id == alias.target) {
+                            it.prefix = alias.parts;
+                            it.next_id = null;
+                            return it.next();
+                        }
+                    }
+                    if (id == it.tree.root.id) return null;
+                    const node = it.tree.tree.cptr(id);
+                    const name = node.name orelse return null;
+                    const parent = it.tree.tree.parent(id) catch unreachable;
+                    it.next_id = if (parent) |entry| entry.id else null;
+                    return .{ .content = name, .aliases = node.aliases.items };
+                }
+                if (it.prefix.len == 0) return null;
+                const last = it.prefix[it.prefix.len - 1];
+                it.prefix.len -= 1;
+                return last;
+            }
+
+            fn atRoot(it: Components) bool {
+                if (it.next_id) |id| return id == it.tree.root.id;
+                return it.prefix.len == 0;
+            }
+        };
+
+        fn bestFitCost(my: My, entry: Tree.Entry) ?usize {
+            var best = my.fitCost(.{ .tree = my.outer, .next_id = entry.id, .alias = null });
+            if (best == 0) return best;
+            for (my.outer.path_aliases.items) |alias| {
+                if (my.fitCost(.{ .tree = my.outer, .next_id = entry.id, .alias = alias })) |cost| {
+                    if (best == null or cost < best.?) best = cost;
+                    if (cost == 0) break;
+                }
+            }
+            return best;
+        }
+
+        fn fitCost(my: My, components: Components) ?usize {
+            var iterator = components;
             var cost: usize = 0;
-            var entry = leaf;
             for (0..my.ap.parts.items.len) |i| {
                 const part = my.ap.parts.items[my.ap.parts.items.len - 1 - i];
-                while (entry.id != my.outer.root.id) {
-                    const name = entry.data.name orelse return null;
-                    entry = (my.outer.tree.parent(entry.id) catch return null) orelse return null;
-                    if (std.ascii.eqlIgnoreCase(part.content, name))
-                        break;
-                    if (my.ap.is_absolute or i == 0)
-                        return null;
+                while (iterator.next()) |component| {
+                    if (component.matchesName(part.content)) break;
+                    if (my.ap.is_absolute or i == 0) return null;
                     cost += 1;
                 } else return null;
             }
-            if (my.ap.is_absolute and entry.id != my.outer.root.id)
-                return null;
+            if (my.ap.is_absolute and !iterator.atRoot()) return null;
             return cost;
         }
     }{ .ap = ap, .grove_id = grove_id, .outer = self, .arena = arena };
@@ -318,6 +448,8 @@ fn write_(self: Self, parent: *rubr.naft.Node, id: Tree.Id) !void {
         n.attr("is_worker", true);
     if (node.date_min) |date_min|
         n.attr("date_min", date_min);
+    for (node.aliases.items) |alias|
+        n.attr("alias", alias);
     for (node.ancestors.items) |ancestor|
         n.attr("ancestor", ancestor);
     if (node.meta) |meta|
@@ -399,4 +531,38 @@ test "worker references select only marked definitions" {
     path.is_worker = false;
     const ordinary_phony = try tree.addPhony(path);
     try std.testing.expect(worker_phony != ordinary_phony);
+}
+
+test "AMP aliases resolve descendants without creating nodes" {
+    const a = std.testing.allocator;
+    var tree = try Self.init(a);
+    defer tree.deinit();
+
+    var path = Path.init(a);
+    defer path.deinit();
+    path.is_absolute = true;
+    try path.parts.appendSlice(a, &.{ .{ .content = "project" }, .{ .content = "report" } });
+    const report = try tree.addAbsolute(path, 0, 0, "report.md", null);
+    try path.parts.append(a, .{ .content = "review" });
+    const review = try tree.addAbsolute(path, 0, 0, "report.md", null);
+    path.parts.items.len = 2;
+    path.parts.items[1].content = "other";
+    const other = try tree.addAbsolute(path, 0, 0, "other.md", null);
+    const count = tree.tree.nodes.items.len;
+
+    try std.testing.expect(try tree.addNameAlias(report, "Summary"));
+    try std.testing.expect(!try tree.addNameAlias(other, "summary"));
+    try std.testing.expect(!try tree.addPathAlias(report, path));
+
+    path.parts.items[0].content = "archive";
+    path.parts.items[1].content = "old";
+    try std.testing.expect(try tree.addPathAlias(report, path));
+    try std.testing.expect(!try tree.addPathAlias(other, path));
+
+    try path.parts.append(a, .{ .content = "review" });
+    try std.testing.expectEqual(review, (try tree.resolve(path, 0, a)).?.id);
+    path.parts.items[0].content = "project";
+    path.parts.items[1].content = "SUMMARY";
+    try std.testing.expectEqual(review, (try tree.resolve(path, 0, a)).?.id);
+    try std.testing.expectEqual(count, tree.tree.nodes.items.len);
 }

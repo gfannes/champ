@@ -76,7 +76,12 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
         var path = Path.init(meta.a);
         errdefer path.deinit();
 
-        try path.parts.append(path.a, Path.Part{ .content = strange.str() });
+        path.is_absolute = strange.popChar('/');
+        var parts = std.mem.splitScalar(u8, strange.str(), '/');
+        while (parts.next()) |part| {
+            if (part.len == 0) return error.ExpectedAmp;
+            try path.parts.append(path.a, .{ .content = part });
+        }
 
         return path;
     } else if (strange.popChar('[')) {
@@ -108,6 +113,30 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
     }
 
     return error.ExpectedAmp;
+}
+
+test "wikilink references use slash-separated path parts" {
+    const a = std.testing.allocator;
+    var meta = Meta.init(a);
+    defer meta.deinit();
+
+    var input: rubr.strng.Strange = .{ .content = "[[project/release:notes]]" };
+    var relative = (try parse(&input, &meta)).?;
+    defer relative.deinit();
+    try std.testing.expect(!relative.is_absolute);
+    try std.testing.expectEqual(2, relative.parts.items.len);
+    try std.testing.expectEqualStrings("project", relative.parts.items[0].content);
+    try std.testing.expectEqualStrings("release:notes", relative.parts.items[1].content);
+
+    input.content = "[[/project/Release Notes]]";
+    var absolute = (try parse(&input, &meta)).?;
+    defer absolute.deinit();
+    try std.testing.expect(absolute.is_absolute);
+    try std.testing.expectEqual(2, absolute.parts.items.len);
+    try std.testing.expectEqualStrings("Release Notes", absolute.parts.items[1].content);
+
+    input.content = "[[project//report]]";
+    try std.testing.expectError(error.ExpectedAmp, parse(&input, &meta));
 }
 
 test "worker paths distinguish definitions from assignments" {

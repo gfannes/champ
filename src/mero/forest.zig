@@ -39,6 +39,7 @@ pub const Forest = struct {
             invalid_config: anyerror,
             missing_parent,
             unsupported_extension,
+            alias_collision,
         };
 
         kind: Kind,
@@ -54,6 +55,7 @@ pub const Forest = struct {
                 .invalid_amp => |err| std.fmt.allocPrint(a, "Invalid AMP '{s}': {s}", .{ self.token, @errorName(err) }),
                 .invalid_config => |err| std.fmt.allocPrint(a, "Invalid configuration '{s}': {s}", .{ self.token, @errorName(err) }),
                 .missing_parent => std.fmt.allocPrint(a, "No parent definition for '{s}'; treated as absolute", .{self.token}),
+                .alias_collision => std.fmt.allocPrint(a, "AMP alias '{s}' conflicts with another node", .{self.token}),
                 .unsupported_extension => std.fmt.allocPrint(a, "Unsupported extension '{s}'", .{self.token}),
                 .ambiguous => |resolution| blk: {
                     var out = std.Io.Writer.Allocating.init(a);
@@ -80,6 +82,18 @@ pub const Forest = struct {
             return a.rank.compare(b.rank) == .lt;
         }
     };
+
+    const AliasDeclaration = struct {
+        target: amp.Tree.Id,
+        grove_id: usize,
+        path: amp.Path,
+        issue: Issue,
+
+        fn isSimple(self: AliasDeclaration) bool {
+            return !self.path.is_absolute and self.path.parts.items.len == 1;
+        }
+    };
+    const AliasTerms = std.AutoHashMapUnmanaged([*]const u8, void);
 
     env: Env,
     issues: std.ArrayList(Issue) = .empty,
@@ -151,10 +165,39 @@ pub const Forest = struct {
     fn analyze(self: *Self, s: *rubr.profile.Scope) !void {
         try self.issues.appendSlice(self.analysis_arena.allocator(), self.load_issues);
         try s.mark(.{ .ix = 1, .name = "createDefs" });
-        try self.createDefs();
+        var alias_arena = std.heap.ArenaAllocator.init(self.env.a);
+        defer alias_arena.deinit();
+        const alias_allocator = alias_arena.allocator();
+        var declarations: std.ArrayList(AliasDeclaration) = .empty;
+        try self.createDefs(alias_allocator, &declarations);
+        var alias_terms: AliasTerms = .empty;
+        // Register sibling names first so complete paths can use them when checking collisions.
+        for ([_]bool{ true, false }) |simple| {
+            for (declarations.items) |alias| {
+                if (alias.isSimple() != simple) continue;
+                try alias_terms.put(alias_allocator, alias.issue.token.ptr, {});
+                const added = if (simple)
+                    try self.amp_tree.addNameAlias(alias.target, alias.path.parts.items[0].content)
+                else
+                    try self.amp_tree.addPathAlias(alias.target, alias.path);
+                if (!added) {
+                    try self.issues.append(self.analysis_arena.allocator(), alias.issue);
+                    continue;
+                }
+                const node = self.amp_tree.tree.ptr(alias.target);
+                node.is_worker = node.is_worker or alias.path.is_worker;
+                try node.appendLocation(.{
+                    .kind = .Definition,
+                    .grove_id = alias.grove_id,
+                    .path = alias.issue.filepath,
+                    .mero_id = alias.issue.mero_id.?,
+                    .pos = alias.issue.pos,
+                });
+            }
+        }
 
         try s.mark(.{ .ix = 2, .name = "resolveAmps" });
-        try self.resolveAmps();
+        try self.resolveAmps(&alias_terms);
 
         try s.mark(.{ .ix = 3, .name = "aggregateAmps" });
         try self.aggregateAmps();
@@ -436,7 +479,7 @@ pub const Forest = struct {
         try self.amp_tree.aggregateDependencies();
     }
 
-    fn resolveAmps(self: *Self) !void {
+    fn resolveAmps(self: *Self, alias_terms: *const AliasTerms) !void {
         var cb = struct {
             const My = @This();
 
@@ -445,6 +488,7 @@ pub const Forest = struct {
             aa: std.mem.Allocator,
             mero_tree: *const mero.Tree,
             amp_tree: *amp.Tree,
+            alias_terms: *const AliasTerms,
 
             filepath: []const u8 = &.{},
             grove_id: ?usize = null,
@@ -495,7 +539,7 @@ pub const Forest = struct {
                                     if (maybe_ap) |*ap| {
                                         defer ap.deinit();
 
-                                        if (ap.is_definition and is_first_definition) {
+                                        if (ap.is_definition and (is_first_definition or my.alias_terms.contains(term.word.ptr))) {
                                             // All non-first definitions will be treated as regular dependencies
                                             is_first_definition = false;
                                         } else if (ap.is_config) {
@@ -547,12 +591,13 @@ pub const Forest = struct {
             .aa = self.analysis_arena.allocator(),
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
+            .alias_terms = alias_terms,
             .issues = &self.issues,
         };
         try self.mero_tree.dfsAll(&cb);
     }
 
-    fn createDefs(self: *Self) !void {
+    fn createDefs(self: *Self, alias_allocator: std.mem.Allocator, aliases: *std.ArrayList(AliasDeclaration)) !void {
         var cb = struct {
             const My = @This();
             const Info = struct {
@@ -561,11 +606,12 @@ pub const Forest = struct {
                     file: []const u8, // filepath
                     text: void,
                 };
-                // Holds all info necessary to create an amp.Node in a late manner: only when this autodef info is not overridden by file/folder metadata.
+                // Folder autodefs wait for the folder metadata file.
                 const AutodefStage = struct {
                     parent_id: ?amp.Tree.Id = null,
                     mero_id: mero.Tree.Id,
                     filepath: []const u8,
+                    name: []const u8,
                 };
 
                 kind: Kind,
@@ -576,6 +622,7 @@ pub const Forest = struct {
                 autodef_stage: ?AutodefStage = null,
 
                 is_metadata_file: bool = false,
+                file_autodef: ?amp.Tree.Id = null,
                 amp_node: ?amp.Tree.Id = null,
                 autodef_from_folder: bool = false,
                 autodef_from_file: bool = false,
@@ -587,6 +634,8 @@ pub const Forest = struct {
             mero_tree: *mero.Tree,
             amp_tree: *amp.Tree,
             arena: std.mem.Allocator,
+            alias_allocator: std.mem.Allocator,
+            aliases: *std.ArrayList(AliasDeclaration),
 
             filepath: []const u8 = &.{},
             is_file_metadata: bool = false,
@@ -614,10 +663,6 @@ pub const Forest = struct {
 
                 // Inherit all Info data except amp_node and autodef_stage
                 if (rubr.slc.lastPtr(my.info_path.items)) |last| {
-                    if (last.kind == .file and !n.type.isText(.Paragraph)) {
-                        // Only an opening paragraph can supply metadata for the file.
-                        try my.commitAutodef(last);
-                    }
                     var info: Info = last.*;
                     info.amp_node = null; // Do not inherit amp_node
                     last.autodef_stage = null; // Take ownership of autodef_stage and meta to ensure it will be added only once via commitAutodef()
@@ -636,7 +681,7 @@ pub const Forest = struct {
                         std.log.debug("pp {} {} {any}", .{ an, push_to_parents, i.* });
                         if (n.amp_node == null)
                             n.amp_node = an;
-                        if (push_to_parents)
+                        if (push_to_parents and i.file_autodef == null)
                             my.setParentAmpNodes(an, entry.id) catch {};
                         my.amp_tree.updateMeta(an, i.meta) catch {};
                         if (my.parentAmpNode(1)) |parent_an| {
@@ -656,6 +701,7 @@ pub const Forest = struct {
                                 .parent_id = my.parentAmpNode(0),
                                 .mero_id = entry.id,
                                 .filepath = n.filepath,
+                                .name = std.fs.path.basename(n.filepath),
                             };
                         }
 
@@ -716,21 +762,26 @@ pub const Forest = struct {
                         if (info.meta.hasData())
                             create_amp_node = true;
 
-                        if (!info.is_metadata_file and info.autodef_from_file) {
-                            info.autodef_stage = .{
-                                .parent_id = my.parentAmpNode(0),
-                                .mero_id = entry.id,
-                                .filepath = n.filepath,
-                            };
+                        if (!info.is_metadata_file) {
+                            if (fileAutodefName(n.filepath, info.*)) |name| {
+                                try my.addAutodef(info, .{
+                                    .parent_id = my.parentAmpNode(0),
+                                    .mero_id = entry.id,
+                                    .filepath = n.filepath,
+                                    .name = name,
+                                });
+                                info.file_autodef = info.amp_node;
+                            }
                         }
 
-                        if (info.autodef_stage == null and info.amp_node == null and create_amp_node) {
+                        if (info.amp_node == null and create_amp_node) {
                             const grove_id = my.grove_id orelse return error.ExpectedGroveId;
                             info.amp_node = try my.amp_tree.addUnnamed(my.parentAmpNode(0), grove_id, entry.id, n.filepath, null);
                             std.log.debug("addUnnamed() {?d}", .{info.amp_node});
                         }
                     },
                     .text => |text| {
+                        const opening_line = my.is_file_metadata and n.content_rows.begin == 0;
                         if (my.is_file_metadata)
                             // Metadata in the first paragraph of a file is for that file
                             my.is_file_metadata = n.type.isText(.Paragraph);
@@ -777,30 +828,20 @@ pub const Forest = struct {
                                                 });
                                             };
                                         } else if (ap.is_definition) {
-                                            // Make the amp.Path absolute if necessary
+                                            if (opening_line and line == 0) {
+                                                if (info.file_autodef) |id| {
+                                                    const grove_id = my.grove_id orelse return error.ExpectedGroveId;
+                                                    try my.recordAlias(id, ap.*, grove_id, entry.id, term.word, .{ .row = line, .cols = cols });
+                                                    info.amp_node = id;
+                                                    continue;
+                                                }
+                                            }
+                                            // Make the amp.Path absolute if necessary.
                                             if (!ap.is_absolute) {
-                                                if (rubr.slc.getBackPtr(my.info_path.items, 1)) |parent_info| {
-                                                    // If autodef_from_file is enabled and this is file metadata, we have to drop the staged info that might create an autodef amp_node later.
-                                                    // Else, we create it now to ensure it is available to parentAmpNode()
-                                                    if (push_to_parents and info.autodef_from_file) {
-                                                        std.log.debug("Clearing autodef_stage", .{});
-                                                        parent_info.autodef_stage = null;
-                                                    } else {
-                                                        std.log.debug("A", .{});
-                                                        try my.commitAutodef(parent_info);
-                                                    }
-                                                }
-                                                if (rubr.slc.getBackPtr(my.info_path.items, 2)) |parent_info| {
-                                                    // If autodef_from_file is enabled and this is file metadata, we have to drop the staged info that might create an autodef amp_node later.
-                                                    // Else, we create it now to ensure it is available to parentAmpNode()
-                                                    if (push_to_parents and info.autodef_from_file) {
-                                                        std.log.debug("Clearing autodef_stage", .{});
-                                                        parent_info.autodef_stage = null;
-                                                    } else {
-                                                        std.log.debug("B", .{});
-                                                        try my.commitAutodef(parent_info);
-                                                    }
-                                                }
+                                                if (rubr.slc.getBackPtr(my.info_path.items, 1)) |parent_info|
+                                                    try my.commitAutodef(parent_info);
+                                                if (rubr.slc.getBackPtr(my.info_path.items, 2)) |parent_info|
+                                                    try my.commitAutodef(parent_info);
                                                 if (my.parentAmpNode(0)) |parent_id| {
                                                     var parent_ap = try my.amp_tree.ampPath(my.env.a, parent_id);
                                                     defer parent_ap.deinit();
@@ -839,6 +880,9 @@ pub const Forest = struct {
                             }
                         }
 
+                        if (push_to_parents and info.amp_node == null)
+                            info.amp_node = info.file_autodef;
+
                         if (info.autodef_stage != null) {
                             std.log.debug("C", .{});
                             try my.commitAutodef(info);
@@ -853,31 +897,53 @@ pub const Forest = struct {
                 return true;
             }
 
-            fn commitAutodef(my: *My, info: *Info) !void {
-                if (info.autodef_stage) |*stage| {
-                    if (info.amp_node == null) {
-                        var ap: amp.Path = if (stage.parent_id) |parent_id|
-                            try my.amp_tree.ampPath(my.env.a, parent_id)
-                        else
-                            amp.Path.init(my.env.a);
-                        defer ap.deinit();
-                        try ap.parts.append(ap.a, ampPartFromFilepath(stage.filepath));
-                        ap.is_definition = true;
-                        ap.is_absolute = true;
-
-                        const grove_id = my.grove_id orelse return error.ExpectedGroveId;
-                        const amp_node = try my.amp_tree.addAbsolute(ap, grove_id, stage.mero_id, stage.filepath, null);
-                        const n = my.mero_tree.ptr(stage.mero_id);
-                        if (n.amp_node == null)
-                            n.amp_node = amp_node;
-                        info.amp_node = amp_node;
-
-                        std.log.debug("updateMeta from commitAutodef {f}", .{info.meta});
-                        try my.amp_tree.updateMeta(amp_node, info.meta);
+            fn recordAlias(my: *My, id: amp.Tree.Id, parsed: amp.Path, grove_id: usize, mero_id: mero.Tree.Id, token: []const u8, pos: filex.Pos) !void {
+                var path = try parsed.copy(my.alias_allocator);
+                if (!path.is_absolute and path.parts.items.len > 1) {
+                    if (try my.amp_tree.tree.parent(id)) |parent| {
+                        var prefix = try my.amp_tree.ampPath(my.env.a, parent.id);
+                        defer prefix.deinit();
+                        try path.prepend(prefix);
                     }
-
-                    info.autodef_stage = null;
+                    path.is_absolute = true;
                 }
+                try my.aliases.append(my.alias_allocator, .{
+                    .target = id,
+                    .grove_id = grove_id,
+                    .path = path,
+                    .issue = .{
+                        .kind = .alias_collision,
+                        .filepath = my.filepath,
+                        .token = token,
+                        .pos = pos,
+                        .mero_id = mero_id,
+                    },
+                });
+            }
+
+            fn commitAutodef(my: *My, info: *Info) !void {
+                const stage = info.autodef_stage orelse return;
+                if (info.amp_node == null) try my.addAutodef(info, stage);
+                info.autodef_stage = null;
+            }
+
+            fn addAutodef(my: *My, info: *Info, stage: Info.AutodefStage) !void {
+                var ap: amp.Path = if (stage.parent_id) |parent_id|
+                    try my.amp_tree.ampPath(my.env.a, parent_id)
+                else
+                    amp.Path.init(my.env.a);
+                defer ap.deinit();
+                try ap.parts.append(ap.a, .{ .content = stage.name });
+                ap.is_definition = true;
+                ap.is_absolute = true;
+
+                const grove_id = my.grove_id orelse return error.ExpectedGroveId;
+                const amp_node = try my.amp_tree.addAbsolute(ap, grove_id, stage.mero_id, stage.filepath, null);
+                const n = my.mero_tree.ptr(stage.mero_id);
+                if (n.amp_node == null)
+                    n.amp_node = amp_node;
+                info.amp_node = amp_node;
+                try my.amp_tree.updateMeta(amp_node, info.meta);
             }
 
             fn setParentAmpNodes(my: *My, amp_node: amp.Tree.Id, mero_id: mero.Tree.Id) !void {
@@ -954,10 +1020,32 @@ pub const Forest = struct {
                 }
             }
 
-            fn ampPartFromFilepath(filepath: []const u8) amp.Path.Part {
-                const start_ix = if (std.mem.findLast(u8, filepath, "/")) |ix| ix + 1 else 0;
-                const end_ix = std.mem.find(u8, filepath, ".md") orelse filepath.len;
-                return .{ .content = filepath[start_ix..end_ix] };
+            fn fileAutodefName(filepath: []const u8, info: Info) ?[]const u8 {
+                const basename = std.fs.path.basename(filepath);
+                const stem = basename[0 .. basename.len - std.fs.path.extension(basename).len];
+                if (info.autodef_from_acronym) {
+                    if (trailingAcronym(stem)) |acronym| return acronym;
+                }
+                if (!info.autodef_from_file) return null;
+
+                var digits: usize = 0;
+                while (digits < stem.len and std.ascii.isDigit(stem[digits])) : (digits += 1) {}
+                if (digits > 0 and digits + 1 < stem.len and stem[digits] == '-')
+                    return stem[digits + 1 ..];
+                return stem;
+            }
+
+            fn trailingAcronym(stem: []const u8) ?[]const u8 {
+                if (!std.mem.endsWith(u8, stem, ")")) return null;
+                const start = std.mem.lastIndexOfScalar(u8, stem, '(') orelse return null;
+                const acronym = stem[start + 1 .. stem.len - 1];
+                var has_letter = false;
+                for (acronym) |char| {
+                    if (std.ascii.isUpper(char)) {
+                        has_letter = true;
+                    } else if (!std.ascii.isDigit(char)) return null;
+                }
+                return if (has_letter) acronym else null;
             }
         }{
             .env = self.env,
@@ -965,6 +1053,8 @@ pub const Forest = struct {
             .amp_tree = &self.amp_tree,
             .issues = &self.issues,
             .arena = self.analysis_arena.allocator(),
+            .alias_allocator = alias_allocator,
+            .aliases = aliases,
         };
         defer cb.deinit();
         try self.mero_tree.dfsAll(&cb);

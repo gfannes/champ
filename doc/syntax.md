@@ -11,6 +11,10 @@
 - `&&:a &&synonym`
 	- First definition will be used for relative path building
 
+With `&.autodef:from_file`, the filename stem supplies the canonical name after removing any leading number followed by a hyphen, such as `10-`. Definitions on the opening line are aliases for that file node. With folder autodef also enabled, if `project/10-report.md` starts with `&&summary &&:archive:report &&old:report`, the same node is available as `:project:report`, `:project:summary`, `:archive:report`, and `:project:old:report`. These paths can also be used as prefixes for descendants. Champ reports a collision if an alias would claim a path already used by another node.
+
+With `&.autodef:from_acronym`, a trailing uppercase acronym in parentheses supplies the canonical name. For example, `Hyper Text Transport Protocol (HTTP).md` becomes `http`. Acronyms may also contain digits, as in `(HTTP2)`. Enable `&.autodef:from_file` as well to fall back to the filename stem for files without an acronym.
+
 ## Workers
 - `&&@lander` marks the defined node as a worker at its normal relative path.
 - Use `&&@:person:lander` to define a worker at an absolute path.
@@ -19,6 +23,9 @@
 # Dependencies
 - Resolving these references support partial matches
 	- `&a:b` matches with `&&a:v1:b`
+
+Wikilink references use slashes between path parts, as in `[[project/report]]`. Use a leading slash for an absolute path, as in `[[/project/report]]`. Single-part wikilinks such as `[[report]]` still work. Ampersand references use colons.
+
 ## Is part of
 - `TaskA is part of &b`
 ## Is used by
