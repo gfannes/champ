@@ -303,8 +303,8 @@ pub const Forest = struct {
                                         } else {
                                             const grove_id = my.grove_id orelse return error.ExpectedGroveId;
 
-                                            const amp_node = (try my.amp_tree.resolve(ap.*, my.grove_id, my.filepath)) orelse rv: {
-                                                std.log.warn("Could not resolve {f}", .{ap.*});
+                                            const amp_node = (try my.amp_tree.resolve(ap.*, my.grove_id, my.filepath, line)) orelse rv: {
+                                                std.log.warn("Could not resolve '{s}' at '{s}':{}", .{ term.word, my.filepath, line + 1 });
                                                 break :rv try my.amp_tree.addPhony(ap.*);
                                             };
                                             if (n.amp_node) |n_amp_node| {
@@ -387,8 +387,6 @@ pub const Forest = struct {
 
             pub fn call(my: *My, entry: mero.Tree.Entry, before: bool) !bool {
                 const n = entry.data;
-
-                std.log.debug("{} {f}", .{ before, n });
 
                 if (!before) {
                     my.is_file_metadata = false;

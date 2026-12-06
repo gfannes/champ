@@ -127,105 +127,93 @@ pub fn addReference(self: *Self, id: Tree.Id, grove_id: usize, mero_id: mero.Tre
     try self.tree.ptr(id).appendLocation(.{ .kind = .Reference, .grove_id = grove_id, .path = filepath, .mero_id = mero_id, .pos = pos });
 }
 
-pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, filepath: []const u8) !?Tree.Id {
-    // &resolve: keep track of all matches and choose the best
-    // - Least dropped parts
-    // - No implicit location
+pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, filepath: []const u8, row: usize) !?Tree.Id {
+    if (ap.parts.items.len == 0)
+        return null;
+
     var cb = struct {
         const My = @This();
-        const Gem = struct {
-            entry: Tree.Entry,
+        const Candidate = struct {
+            id: Tree.Id,
+            same_grove: bool,
+            implicit: bool,
             cost: usize,
+
+            fn compare(a: Candidate, b: Candidate) std.math.Order {
+                if (a.same_grove != b.same_grove)
+                    return if (a.same_grove) .lt else .gt;
+                if (a.implicit != b.implicit)
+                    return if (a.implicit) .gt else .lt;
+                return std.math.order(a.cost, b.cost);
+            }
         };
+
         ap: Path,
         grove_id: ?usize,
-        filepath: []const u8,
-
-        depth: usize = 0,
-        maybe_gem: ?Gem = null,
         outer: *Self,
-        pub fn call(my: *My, entry: Tree.Entry, before: bool) !bool {
-            if (before) {
-                my.depth += 1;
+        best: ?Candidate = null,
+        tied: ?Tree.Id = null,
 
-                if (my.grove_id) |id|
-                    if (!entry.data.definedInGrove(id))
-                        return false;
-
-                if (my.fitCost(entry)) |cost| {
-                    if (my.maybe_gem) |*gem| {
-                        if (gem.entry.data.isKind(.Implicit) and entry.data.isKind(.Definition)) {
-                            gem.entry = entry;
-                            gem.cost = cost;
-                        } else {
-                            var gem_ap = try my.outer.ampPath(my.outer.a, gem.entry.id);
-                            defer gem_ap.deinit();
-                            var new_ap = try my.outer.ampPath(my.outer.a, entry.id);
-                            defer new_ap.deinit();
-                            std.log.warn("Found ambiguous match for {f} {?} file '{s}'\nnew node {} at {f}{f}old node {} at {f}{f}", .{
-                                my.ap,
-                                my.grove_id,
-                                my.filepath,
-                                entry.id,
-                                new_ap,
-                                entry.data,
-                                gem.entry.id,
-                                gem_ap,
-                                gem.entry.data,
-                            });
-                            if (cost < gem.cost) {
-                                gem.entry = entry;
-                                gem.cost = cost;
-                            } else if (cost == gem.cost) {
-                                std.log.warn("Cannot decide: same cost\n", .{});
-                            }
-                        }
-                    } else {
-                        my.maybe_gem = Gem{ .entry = entry, .cost = cost };
-                    }
+        pub fn call(my: *My, entry: Tree.Entry, before: bool) !void {
+            if (!before or entry.id == my.outer.root.id)
+                return;
+            const cost = my.fitCost(entry) orelse return;
+            const candidate: Candidate = .{
+                .id = entry.id,
+                .same_grove = if (my.grove_id) |id| entry.data.definedInGrove(id) else false,
+                .implicit = entry.data.isKind(.Implicit),
+                .cost = cost,
+            };
+            if (my.best) |best| {
+                switch (candidate.compare(best)) {
+                    .lt => {},
+                    .eq => {
+                        my.tied = my.tied orelse candidate.id;
+                        return;
+                    },
+                    .gt => return,
                 }
-            } else {
-                my.depth -= 1;
             }
-            return true;
+            my.best = candidate;
+            my.tied = null;
         }
 
         fn fitCost(my: My, leaf: Tree.Entry) ?usize {
-            const part_count = my.ap.parts.items.len;
-            if (my.depth < part_count)
-                return null;
-
             var cost: usize = 0;
             var entry = leaf;
-            for (0..part_count) |ix0| {
-                const part = my.ap.parts.items[part_count - 1 - ix0];
-                while (true) {
+            for (0..my.ap.parts.items.len) |i| {
+                const part = my.ap.parts.items[my.ap.parts.items.len - 1 - i];
+                while (entry.id != my.outer.root.id) {
                     const name = entry.data.name orelse return null;
                     entry = (my.outer.tree.parent(entry.id) catch return null) orelse return null;
-
                     if (std.ascii.eqlIgnoreCase(part.content, name))
                         break;
-                    if (ix0 == 0)
-                        // We expect the tail of my.ap to match immediately. Other parts can match after dropping layers from this path to leaf.
+                    if (my.ap.is_absolute or i == 0)
                         return null;
                     cost += 1;
-                }
+                } else return null;
             }
-
+            if (my.ap.is_absolute and entry.id != my.outer.root.id)
+                return null;
             return cost;
         }
-    }{ .ap = ap, .filepath = filepath, .grove_id = grove_id, .outer = self };
+    }{ .ap = ap, .grove_id = grove_id, .outer = self };
 
-    // Search for a matching grove_id
+    // Definitions below an implicit parent can belong to a different grove than that parent.
     try self.tree.dfs(self.root.id, &cb);
-    if (cb.maybe_gem) |gem|
-        return gem.entry.id;
-
-    // Allow any grove_id
-    cb.grove_id = null;
-    try self.tree.dfs(self.root.id, &cb);
-
-    return if (cb.maybe_gem) |gem| gem.entry.id else null;
+    const best = cb.best orelse return null;
+    if (cb.tied) |tied| {
+        var best_path = try self.ampPath(self.a, best.id);
+        defer best_path.deinit();
+        var tied_path = try self.ampPath(self.a, tied);
+        defer tied_path.deinit();
+        best_path.is_absolute = true;
+        tied_path.is_absolute = true;
+        std.log.warn("Ambiguous reference {f} at '{s}':{} matches {f} and {f}", .{
+            ap, filepath, row + 1, best_path, tied_path,
+        });
+    }
+    return best.id;
 }
 
 pub fn addAncestralDependency(self: *Self, node: Tree.Id, parent: Tree.Id) !bool {
@@ -352,4 +340,30 @@ test "amp.Tree" {
     std.debug.print("{f}", .{tree});
 
     try ut.expect(true);
+}
+
+test "amp.Tree resolves local definitions and respects absolute paths" {
+    const a = std.testing.allocator;
+    var tree = try Self.init(a);
+    defer tree.deinit();
+
+    var path = Path.init(a);
+    defer path.deinit();
+    try path.parts.appendSlice(a, &.{ .{ .content = "branch" }, .{ .content = "foreign" } });
+    _ = try tree.addAbsolute(path, 0, 0, "foreign.md", null);
+    path.parts.items[0].content = "other";
+    path.parts.items[1].content = "local";
+    const foreign = try tree.addAbsolute(path, 0, 0, "foreign.md", null);
+    path.parts.items[0].content = "branch";
+    const local = try tree.addAbsolute(path, 1, 0, "local.md", null);
+
+    path.parts.items = path.parts.items[0..1];
+    path.parts.items[0].content = "local";
+    try std.testing.expectEqual(local, try tree.resolve(path, 1, "local.md", 0));
+    path.is_absolute = true;
+    try std.testing.expectEqual(null, try tree.resolve(path, 1, "local.md", 0));
+
+    try path.parts.append(a, .{ .content = "local" });
+    path.parts.items[0].content = "other";
+    try std.testing.expectEqual(foreign, try tree.resolve(path, 1, "local.md", 0));
 }

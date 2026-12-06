@@ -64,6 +64,8 @@ pub fn call(self: *Self, what: [][]const u8, details: u8) !void {
 pub fn show(self: *Self) !void {
     var root = rubr.naft.Node.root(self.env.stdout);
     defer root.deinit();
+    const mero_nodes = self.forest.mero_tree.nodes.items;
+    const amp_nodes = self.forest.amp_tree.tree.nodes.items;
 
     {
         self.config.write(&root);
@@ -128,6 +130,18 @@ pub fn show(self: *Self) !void {
         var n = root.node("mero.Tree");
         defer n.deinit();
 
+        var term_count: usize = 0;
+        for (mero_nodes) |entry| {
+            switch (entry.data.type) {
+                .file => |file| term_count += file.terms.items.len,
+                else => {},
+            }
+        }
+        n.attr("node_count", mero_nodes.len);
+        n.attr("node_bytes", mero_nodes.len * @sizeOf(@TypeOf(mero_nodes[0])));
+        n.attr("term_count", term_count);
+        n.attr("term_bytes", term_count * @sizeOf(mero.Term));
+
         if (self.details.mero_tree) {
             const Cb = struct {
                 env: rubr.Env,
@@ -141,26 +155,6 @@ pub fn show(self: *Self) !void {
             };
             const cb = Cb{ .env = self.env, .n = &n };
             try self.forest.mero_tree.dfsAll(&cb);
-        } else {
-            const Cb = struct {
-                env: rubr.Env,
-                node_count: u64 = 0,
-                term_count: u64 = 0,
-
-                pub fn call(my: *@This(), entry: mero.Tree.Entry, before: bool) !void {
-                    if (!before)
-                        return;
-                    my.node_count += 1;
-                    switch (entry.data.type) {
-                        .file => |file| my.term_count += file.terms.items.len,
-                        else => {},
-                    }
-                }
-            };
-            var cb = Cb{ .env = self.env };
-            try self.forest.mero_tree.dfsAll(&cb);
-            n.attr("node_count", cb.node_count);
-            n.attr("term_count", cb.term_count);
         }
     }
 
@@ -169,6 +163,7 @@ pub fn show(self: *Self) !void {
     } else {
         var n = root.node("amp.Tree");
         defer n.deinit();
-        n.attr("node_count", self.forest.amp_tree.tree.nodes.items.len);
+        n.attr("node_count", amp_nodes.len);
+        n.attr("node_bytes", amp_nodes.len * @sizeOf(@TypeOf(amp_nodes[0])));
     }
 }
