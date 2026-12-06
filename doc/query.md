@@ -50,6 +50,8 @@ A query includes Todo, WIP, Go, Question, and Blocked nodes by default. Explicit
 - A query part that starts with a `$` filters on Cost Metadata.
 	- Without actual cost, only amp.Nodes with a self-Cost are retained
 	- When a cost is specified, only amp.Nodes with a self.Cost >= the cost are retained
+- A plain integer means hours. Duration components use `h`, `d`, `w`, or `m` and can be joined without spaces. For example, `$13`, `$13h`, and `$1d5h` are equivalent.
+- A day is 8 hours, a week is 5 workdays, and a month is 4 workweeks. The same syntax applies to AMP annotations such as `&$1d5h`.
 
 
 ## Result order

@@ -34,6 +34,8 @@ With `champ lsp` configured in Helix, press `Space S` to open the workspace symb
 
 Champ indexes files on disk. Saving in the editor or running the LSP `reload` command refreshes the index. Champ also refreshes it periodically to pick up changes made outside the editor.
 
+Use `Space d` to see Champ diagnostics for the current file and `Space D` for all indexed files. Ambiguous references also appear as informational diagnostics at their candidate definitions. Saving a fix updates the diagnostics after the next successful reload. For a terminal list ranked by status, effective order, and date, run `champ ch`. Use `champ ch -o -n 10` to open the ten highest-priority issue locations in Helix.
+
 ## Syntax
 
 An AMP metadata item is essentially a _path_, a sequence of _parts_. This sequence starts with a `&` and ends at the first space, newline or end-of-file. In the future, support for parts with

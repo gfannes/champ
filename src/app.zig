@@ -175,6 +175,8 @@ pub const App = struct {
 
                     try obj.call(self.cli_args.extra.items, self.cli_args.details);
                     try obj.show();
+                    if (self.cli_args.open)
+                        try self.openIssues(forest);
                 },
                 cfg.cli.Mode.Perf => {
                     var obj = Perf{
@@ -232,11 +234,38 @@ pub const App = struct {
                 continue;
             try args.append(a, try std.fmt.allocPrint(a, "{s}:{}", .{ result.filepath, result.rows.begin + 1 }));
         }
-        if (args.items.len == 1)
+        try self.openInEditor(args.items);
+    }
+
+    fn openIssues(self: *Self, forest: *const mero.Forest) !void {
+        const issues = forest.issues.items;
+        const limit = @min(self.cli_args.number orelse issues.len, issues.len);
+        if (limit == 0)
             return;
 
+        var arena = std.heap.ArenaAllocator.init(self.env.a);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const args = try a.alloc([]const u8, limit + 1);
+        args[0] = "hx";
+        for (issues[0..limit], args[1..]) |issue, *arg| {
+            const line = try forest.sourceLine(issue.mero_id, issue.pos.row);
+            const column = issue.pos.cols.begin;
+            // Helix counts graphemes, while the parser stores byte offsets.
+            if (column <= line.len and (std.unicode.utf8CountCodepoints(line[0..column]) catch 0) == column) {
+                arg.* = try std.fmt.allocPrint(a, "{s}:{}:{}", .{ issue.filepath, issue.pos.row + 1, column + 1 });
+            } else {
+                arg.* = try std.fmt.allocPrint(a, "{s}:{}", .{ issue.filepath, issue.pos.row + 1 });
+            }
+        }
+        try self.openInEditor(args);
+    }
+
+    fn openInEditor(self: *Self, args: []const []const u8) !void {
+        if (args.len == 1)
+            return;
         try self.env.stdout.flush();
-        var editor = try std.process.spawn(self.env.io, .{ .argv = args.items });
+        var editor = try std.process.spawn(self.env.io, .{ .argv = args });
         defer editor.kill(self.env.io);
         if (!(try editor.wait(self.env.io)).success())
             return error.EditorFailed;

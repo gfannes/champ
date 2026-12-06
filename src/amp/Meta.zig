@@ -7,9 +7,7 @@ pub const Wbs = @import("Wbs.zig");
 pub const Status = @import("Status.zig");
 pub const Date = @import("Date.zig");
 
-pub const Cost = struct {
-    value: u32,
-};
+pub const Cost = @import("Cost.zig");
 pub const Order = struct {
     value: i32,
     relative: bool,

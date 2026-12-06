@@ -43,6 +43,8 @@ pub fn deinit(self: *Self) void {
 
 pub fn ampPath(self: Self, a: std.mem.Allocator, id: Tree.Id) !Path {
     var rv = Path.init(a);
+    errdefer rv.deinit();
+    rv.is_worker = self.tree.cptr(id).is_worker;
     try self.ampPath_(&rv, id);
     return rv;
 }
@@ -85,10 +87,14 @@ pub fn addPhony(self: *Self, ap: Path) !Tree.Id {
 
 fn addAbsolute_(self: *Self, root_node_id: Tree.Id, ap: Path, did_add: *bool) !Tree.Id {
     var parent = root_node_id;
-    for (ap.parts.items) |part| {
+    for (ap.parts.items, 0..) |part, i| {
+        const worker_leaf = ap.is_worker and i + 1 == ap.parts.items.len;
         var maybe_child_id: ?Tree.Id = null;
         for (self.tree.childIds(parent)) |child_id| {
             const n = self.tree.cptr(child_id);
+            // Unresolved ordinary and worker references must keep separate locations.
+            if (root_node_id == self.phony.id and n.is_worker != worker_leaf)
+                continue;
             if (std.ascii.eqlIgnoreCase(part.content, n.name orelse "")) {
                 maybe_child_id = child_id;
             }
@@ -109,6 +115,8 @@ fn addAbsolute_(self: *Self, root_node_id: Tree.Id, ap: Path, did_add: *bool) !T
         }
     }
 
+    if (ap.is_worker)
+        self.tree.ptr(parent).is_worker = true;
     return parent;
 }
 
@@ -127,7 +135,12 @@ pub fn addReference(self: *Self, id: Tree.Id, grove_id: usize, mero_id: mero.Tre
     try self.tree.ptr(id).appendLocation(.{ .kind = .Reference, .grove_id = grove_id, .path = filepath, .mero_id = mero_id, .pos = pos });
 }
 
-pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, filepath: []const u8, row: usize) !?Tree.Id {
+pub const Resolution = struct {
+    id: Id,
+    alternatives: []const Id,
+};
+
+pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator) !?Resolution {
     if (ap.parts.items.len == 0)
         return null;
 
@@ -152,10 +165,13 @@ pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, filepath: []const u8, ro
         grove_id: ?usize,
         outer: *Self,
         best: ?Candidate = null,
-        tied: ?Tree.Id = null,
+        tied: std.ArrayList(Id) = .empty,
+        arena: std.mem.Allocator,
 
         pub fn call(my: *My, entry: Tree.Entry, before: bool) !void {
             if (!before or entry.id == my.outer.root.id)
+                return;
+            if (my.ap.is_worker and !entry.data.is_worker)
                 return;
             const cost = my.fitCost(entry) orelse return;
             const candidate: Candidate = .{
@@ -168,14 +184,14 @@ pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, filepath: []const u8, ro
                 switch (candidate.compare(best)) {
                     .lt => {},
                     .eq => {
-                        my.tied = my.tied orelse candidate.id;
+                        try my.tied.append(my.arena, candidate.id);
                         return;
                     },
                     .gt => return,
                 }
             }
             my.best = candidate;
-            my.tied = null;
+            my.tied.clearRetainingCapacity();
         }
 
         fn fitCost(my: My, leaf: Tree.Entry) ?usize {
@@ -197,23 +213,12 @@ pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, filepath: []const u8, ro
                 return null;
             return cost;
         }
-    }{ .ap = ap, .grove_id = grove_id, .outer = self };
+    }{ .ap = ap, .grove_id = grove_id, .outer = self, .arena = arena };
 
     // Definitions below an implicit parent can belong to a different grove than that parent.
     try self.tree.dfs(self.root.id, &cb);
     const best = cb.best orelse return null;
-    if (cb.tied) |tied| {
-        var best_path = try self.ampPath(self.a, best.id);
-        defer best_path.deinit();
-        var tied_path = try self.ampPath(self.a, tied);
-        defer tied_path.deinit();
-        best_path.is_absolute = true;
-        tied_path.is_absolute = true;
-        std.log.warn("Ambiguous reference {f} at '{s}':{} matches {f} and {f}", .{
-            ap, filepath, row + 1, best_path, tied_path,
-        });
-    }
-    return best.id;
+    return .{ .id = best.id, .alternatives = cb.tied.items };
 }
 
 pub fn addAncestralDependency(self: *Self, node: Tree.Id, parent: Tree.Id) !bool {
@@ -309,6 +314,8 @@ fn write_(self: Self, parent: *rubr.naft.Node, id: Tree.Id) !void {
     const node = self.tree.cptr(id).*;
     if (node.name) |name|
         n.attr("name", name);
+    if (node.is_worker)
+        n.attr("is_worker", true);
     if (node.date_min) |date_min|
         n.attr("date_min", date_min);
     for (node.ancestors.items) |ancestor|
@@ -359,11 +366,37 @@ test "amp.Tree resolves local definitions and respects absolute paths" {
 
     path.parts.items = path.parts.items[0..1];
     path.parts.items[0].content = "local";
-    try std.testing.expectEqual(local, try tree.resolve(path, 1, "local.md", 0));
+    try std.testing.expectEqual(local, (try tree.resolve(path, 1, a)).?.id);
     path.is_absolute = true;
-    try std.testing.expectEqual(null, try tree.resolve(path, 1, "local.md", 0));
+    try std.testing.expectEqual(null, try tree.resolve(path, 1, a));
 
     try path.parts.append(a, .{ .content = "local" });
     path.parts.items[0].content = "other";
-    try std.testing.expectEqual(foreign, try tree.resolve(path, 1, "local.md", 0));
+    try std.testing.expectEqual(foreign, (try tree.resolve(path, 1, a)).?.id);
+}
+
+test "worker references select only marked definitions" {
+    const a = std.testing.allocator;
+    var tree = try Self.init(a);
+    defer tree.deinit();
+    var path = Path.init(a);
+    defer path.deinit();
+
+    try path.parts.appendSlice(a, &.{ .{ .content = "person" }, .{ .content = "lander" } });
+    const ordinary = try tree.addAbsolute(path, 0, 0, "person.md", null);
+    path.is_worker = true;
+    try std.testing.expectEqual(null, try tree.resolve(path, 0, a));
+    path.parts.items[0].content = "team";
+    const worker = try tree.addAbsolute(path, 0, 0, "team.md", null);
+    try std.testing.expect(tree.tree.cptr(worker).is_worker);
+    try std.testing.expect(!tree.tree.cptr(ordinary).is_worker);
+
+    path.parts.clearRetainingCapacity();
+    try path.parts.append(a, .{ .content = "lander" });
+    try std.testing.expectEqual(worker, (try tree.resolve(path, 0, a)).?.id);
+
+    const worker_phony = try tree.addPhony(path);
+    path.is_worker = false;
+    const ordinary_phony = try tree.addPhony(path);
+    try std.testing.expect(worker_phony != ordinary_phony);
 }

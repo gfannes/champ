@@ -6,8 +6,10 @@ const lsp = rubr.lsp;
 
 const cfg = @import("../cfg.zig");
 const mero = @import("../mero.zig");
+const amp = @import("../amp.zig");
 const qry = @import("../qry.zig");
 const Plan = @import("plan.zig");
+const Diagnostics = @import("diagnostics.zig").Batch;
 
 pub const Error = error{
     ExpectedParams,
@@ -27,6 +29,7 @@ pub const Lsp = struct {
     cli_args: *const cfg.cli.Args,
 
     forest_pp: ForestPP = undefined,
+    folder_reports: std.StringHashMapUnmanaged([]const u8) = .empty,
 
     pub fn init(self: *Self) !void {
         self.forest_pp = .{ .env = self.env, .cli_args = self.cli_args };
@@ -34,6 +37,13 @@ pub const Lsp = struct {
     }
     pub fn deinit(self: *Self) void {
         self.forest_pp.deinit();
+        var reports = self.folder_reports.iterator();
+        while (reports.next()) |report| {
+            std.Io.Dir.deleteFileAbsolute(self.env.io, report.value_ptr.*) catch {};
+            self.env.a.free(report.value_ptr.*);
+            self.env.a.free(report.key_ptr.*);
+        }
+        self.folder_reports.deinit(self.env.a);
     }
 
     pub fn call(self: *Self) !void {
@@ -45,24 +55,31 @@ pub const Lsp = struct {
         var writebuf: [1024]u8 = undefined;
         var cout = std.Io.File.stdout().writer(self.env.io, &writebuf);
 
-        var server = lsp.Server.init(&cin.interface, &cout.interface, self.env.log.writer(), self.env.a);
-        defer server.deinit();
+        var connection: Connection = .{
+            .server = lsp.Server.init(&cin.interface, &cout.interface, self.env.log.writer(), self.env.a),
+            .io = self.env.io,
+        };
+        defer connection.server.deinit();
 
-        try self.forest_pp.startThread();
+        try self.forest_pp.startThread(&connection);
+        defer self.forest_pp.stopThread();
 
         var count: usize = 0;
         var do_continue = true;
         while (do_continue) : (count += 1) {
             std.log.info("[Iteration](count:{})", .{count});
 
-            const request = try server.receive();
+            const request = try connection.server.receive();
 
             if (request.id == null) {
                 if (request.is("exit")) {
                     do_continue = false;
                 } else if (request.is("textDocument/didSave") or request.is("workspace/didChangeWatchedFiles")) {
                     self.forest_pp.requestReload();
-                } else if (!request.is("initialized") and !request.is("textDocument/didOpen") and
+                } else if (request.is("initialized")) {
+                    connection.enableDiagnostics(true);
+                    self.forest_pp.enableDiagnostics();
+                } else if (!request.is("textDocument/didOpen") and
                     !request.is("textDocument/didClose") and !request.is("textDocument/didChange"))
                 {
                     std.log.warn("Unhandled notification '{s}'", .{request.method});
@@ -98,21 +115,22 @@ pub const Lsp = struct {
                         .version = "0.0.1",
                     },
                 };
-                try server.send(result);
+                try connection.send(result);
             } else if (request.is("shutdown")) {
-                try server.send(null);
+                connection.enableDiagnostics(false);
+                try connection.send(null);
             } else if (request.is("textDocument/codeAction")) {
                 const commands = [_]rubr.lsp.dto.Command{.{ .title = "reload", .command = "reload" }};
-                try server.send(&commands);
+                try connection.send(&commands);
             } else if (request.is("workspace/executeCommand")) {
                 const params = request.params orelse return error.ExpectedParams;
                 const command = params.command orelse return error.ExpectedCommand;
                 if (std.mem.eql(u8, command, "reload"))
                     self.forest_pp.requestReload();
-                try server.send(null);
+                try connection.send(null);
             } else {
                 const snapshot = self.forest_pp.acquire() orelse {
-                    try server.send(null);
+                    try connection.send(null);
                     continue;
                 };
                 defer self.forest_pp.mutex.unlock(self.env.io);
@@ -164,9 +182,9 @@ pub const Lsp = struct {
                         std.log.info("Found definition in '{s}'", .{filename});
                         const uri = try pathToUri_(filename, aaa);
                         const location = dto.Location{ .uri = uri, .range = range };
-                        try server.send(location);
+                        try connection.send(location);
                     } else {
-                        try server.send(null);
+                        try connection.send(null);
                     }
                 } else if (request.is("textDocument/declaration") or request.is("textDocument/implementation") or request.is("textDocument/typeDefinition")) {
                     // Declaration: Show each task in this file
@@ -215,7 +233,7 @@ pub const Lsp = struct {
                     plan.call(std.math.maxInt(i32), query_input) catch |err| switch (err) {
                         error.InvalidQuery => {
                             std.log.warn("Invalid plan query", .{});
-                            try server.send(@as([]const dto.Location, &.{}));
+                            try connection.send(@as([]const dto.Location, &.{}));
                             continue;
                         },
                         else => return err,
@@ -242,7 +260,7 @@ pub const Lsp = struct {
                             try locations.append(aaa, location);
                         }
                     }
-                    try server.send(locations.items);
+                    try connection.send(locations.items);
                 } else if (request.is("textDocument/references")) {
                     const params = request.params orelse return error.ExpectedParams;
                     const textdoc = params.textDocument orelse return error.ExpectedTextDocument;
@@ -255,44 +273,9 @@ pub const Lsp = struct {
                     var src_filename_buf: [std.fs.max_path_bytes]u8 = undefined;
                     const src_filename = try uriToPath_(textdoc.uri, &src_filename_buf, aaa, self.env.io);
 
-                    // Find matching amp.Node
-                    var maybe_node_id: ?usize = null;
-                    for (forest.amp_tree.tree.nodes.items, 0..) |entry, id| {
-                        const node = entry.data;
-
-                        for (node.locations.items) |location| {
-                            if (!std.mem.endsWith(u8, src_filename, location.path))
-                                continue;
-
-                            const pos = location.pos orelse continue;
-                            if (pos.row == position.line and (pos.cols.begin <= position.character and position.character <= pos.cols.end)) {
-                                maybe_node_id = id;
-                                break;
-                            }
-                        }
-
-                        if (maybe_node_id != null)
-                            break;
-                    }
-
-                    // Emit all reference locations
-                    if (maybe_node_id) |node_id| {
-                        var locations: std.ArrayList(dto.Location) = .empty;
-                        for (forest.amp_tree.tree.cptr(node_id).locations.items) |location| {
-                            const uri = try pathToUri_(location.path, aaa);
-                            const pos = location.pos orelse continue;
-                            const range = dto.Range{
-                                .start = dto.Position{ .line = @intCast(pos.row), .character = @intCast(pos.cols.begin) },
-                                .end = dto.Position{ .line = @intCast(pos.row), .character = @intCast(pos.cols.end) },
-                            };
-                            const dto_location = dto.Location{ .uri = uri, .range = range };
-                            try locations.append(aaa, dto_location);
-                        }
-
-                        try server.send(locations.items);
-                    } else {
-                        try server.send(null);
-                    }
+                    const include_declaration = if (params.context) |context| context.includeDeclaration orelse true else true;
+                    const locations = try findReferences(aaa, forest, src_filename, position, include_declaration);
+                    try connection.send(locations);
                 } else if (request.is("textDocument/documentSymbol")) {
                     const params = request.params orelse return error.ExpectedParams;
                     const textdoc = params.textDocument orelse return error.ExpectedTextDocument;
@@ -329,7 +312,7 @@ pub const Lsp = struct {
                         }
                     }
 
-                    try server.send(document_symbols.items);
+                    try connection.send(document_symbols.items);
                 } else if (request.is("textDocument/completion")) {
                     const params = request.params orelse return error.ExpectedParams;
                     const context = params.context orelse return error.ExpectedContext;
@@ -355,7 +338,7 @@ pub const Lsp = struct {
                         }
                     }
 
-                    try server.send(completions.items);
+                    try connection.send(completions.items);
                 } else if (request.is("workspace/symbol")) {
                     const params = request.params orelse return error.ExpectedParams;
                     const query = params.query orelse return error.ExpectedQuery;
@@ -369,7 +352,7 @@ pub const Lsp = struct {
                     q.setupText(query) catch |err| switch (err) {
                         error.InvalidQuery => {
                             std.log.warn("Invalid workspace symbol query", .{});
-                            try server.send(@as([]const dto.WorkspaceSymbol, &.{}));
+                            try connection.send(@as([]const dto.WorkspaceSymbol, &.{}));
                             continue;
                         },
                         else => return err,
@@ -383,28 +366,207 @@ pub const Lsp = struct {
                             break;
                         const node = forest.amp_tree.tree.cptr(match.id);
                         const location = node.locations.items[0];
-                        if (location.kind != .Definition)
-                            continue;
-                        const pos = location.pos orelse continue;
                         const source = forest.mero_tree.cptr(location.mero_id);
-                        const uri_path: std.Uri.Component = .{ .raw = location.path };
+                        if (source.type == .folder) {
+                            const target = self.folderTarget(aa, forest, node, location) catch |err| {
+                                std.log.warn("Could not create jump target for '{s}': {}", .{ location.path, err });
+                                continue;
+                            };
+                            try symbols.append(aa, .{
+                                .name = std.fs.path.basename(location.path),
+                                .location = target,
+                                .score = @floatCast(match.score),
+                            });
+                            continue;
+                        }
+
+                        const content = if (source.type == .file)
+                            source.content[0 .. std.mem.indexOfScalar(u8, source.content, '\n') orelse source.content.len]
+                        else
+                            source.content;
+                        const title = std.mem.trim(u8, content, &std.ascii.whitespace);
                         try symbols.append(aa, .{
-                            .name = source.content,
-                            .location = .{
-                                .uri = try std.fmt.allocPrint(aa, "file://{f}", .{std.fmt.alt(uri_path, .formatPath)}),
-                                .range = .{
-                                    .start = .{ .line = @intCast(pos.row), .character = @intCast(pos.cols.begin) },
-                                    .end = .{ .line = @intCast(pos.row), .character = @intCast(pos.cols.end) },
-                                },
-                            },
+                            .name = if (title.len == 0) std.fs.path.basename(location.path) else title,
+                            .location = try Diagnostics.location(aa, forest, location.path, location.mero_id, location.pos orelse .{
+                                .row = source.content_rows.begin,
+                                .cols = source.content_cols,
+                            }),
                             .score = @floatCast(match.score),
                         });
                     }
-                    try server.send(symbols.items);
+                    try connection.send(symbols.items);
                 } else {
                     std.log.warn("Unhandled request '{s}'", .{request.method});
                 }
             }
+        }
+    }
+
+    fn folderTarget(
+        self: *Self,
+        a: std.mem.Allocator,
+        forest: *const mero.Forest,
+        node: *const amp.Node,
+        folder: amp.Node.Location,
+    ) !lsp.dto.Location {
+        for (forest.mero_tree.childIds(folder.mero_id)) |child_id| {
+            const child = forest.mero_tree.cptr(child_id);
+            if (child.type == .file and amp.is_folder_metadata_fp(child.filepath))
+                return Diagnostics.location(a, forest, child.filepath, child_id, .{});
+        }
+        for (node.locations.items[1..]) |loc| {
+            const source = forest.mero_tree.cptr(loc.mero_id);
+            if (source.type != .folder)
+                return Diagnostics.location(a, forest, loc.path, loc.mero_id, loc.pos orelse .{
+                    .row = source.content_rows.begin,
+                    .cols = source.content_cols,
+                });
+        }
+
+        const report = try self.folderReport(folder.path);
+        return Diagnostics.location(a, forest, report, null, .{});
+    }
+
+    fn folderReport(self: *Self, folder: []const u8) ![]const u8 {
+        if (self.folder_reports.get(folder)) |path|
+            return path;
+
+        const a = self.env.a;
+        const folder_key = try a.dupe(u8, folder);
+        errdefer a.free(folder_key);
+        const io = self.env.io;
+        var nonce: u64 = undefined;
+        io.random(std.mem.asBytes(&nonce));
+        const path = try std.fmt.allocPrint(a, "/tmp/champ-{}-{x}.md", .{ std.c.getpid(), nonce });
+        errdefer a.free(path);
+
+        const file = try std.Io.Dir.createFileAbsolute(io, path, .{
+            .exclusive = true,
+            .permissions = .fromMode(0o600),
+        });
+        errdefer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+        defer file.close(io);
+        var buf: [1024]u8 = undefined;
+        var writer = file.writer(io, &buf);
+        const folder_uri: std.Uri.Component = .{ .raw = folder };
+        try writer.interface.print(
+            "# Folder match\n\n{s}\n\n[Folder](<file://{f}>)\n\nThis folder has no indexed folder metadata file or linked source location.\n",
+            .{ folder, std.fmt.alt(folder_uri, .formatPath) },
+        );
+        try writer.interface.flush();
+        try self.folder_reports.put(a, folder_key, path);
+        return path;
+    }
+
+    fn findReferences(
+        a: std.mem.Allocator,
+        forest: *const mero.Forest,
+        filename: []const u8,
+        position: lsp.dto.Position,
+        include_declaration: bool,
+    ) !?[]lsp.dto.Location {
+        var locations: std.ArrayList(lsp.dto.Location) = .empty;
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        for (forest.issues.items) |issue| {
+            if (issue.kind != .ambiguous or issue.pos.row != position.line or
+                !std.mem.endsWith(u8, filename, issue.filepath))
+                continue;
+            const range = try Diagnostics.sourceRange(forest, issue.mero_id, issue.pos);
+            if (!containsPosition(range, position))
+                continue;
+
+            const resolution = issue.kind.ambiguous;
+            try appendReferences(a, forest, resolution.id, include_declaration, &seen, &locations);
+            for (resolution.alternatives) |id|
+                try appendReferences(a, forest, id, include_declaration, &seen, &locations);
+            return locations.items;
+        }
+
+        // A reference token can sit inside the broader definition range of its enclosing node.
+        var best: ?struct { id: amp.Tree.Id, reference: bool, width: u32 } = null;
+        for (forest.amp_tree.tree.nodes.items, 0..) |entry, id| {
+            for (entry.data.locations.items) |location| {
+                const pos = location.pos orelse continue;
+                if (pos.row != position.line or !std.mem.endsWith(u8, filename, location.path))
+                    continue;
+                const range = try Diagnostics.sourceRange(forest, location.mero_id, pos);
+                if (!containsPosition(range, position))
+                    continue;
+                const reference = location.kind == .Reference;
+                const width = range.end.character - range.start.character;
+                if (best) |current| {
+                    if (reference == current.reference) {
+                        if (width >= current.width)
+                            continue;
+                    } else if (!reference) continue;
+                }
+                best = .{ .id = id, .reference = reference, .width = width };
+            }
+        }
+
+        const indexed_node = if (best) |node| node.id else null;
+        const on_path = if (best) |node| node.reference or forest.amp_tree.tree.cptr(node.id).name != null else false;
+        const file_node = if (position.line == 0 and position.character == 0 and !on_path)
+            try fileDefinitionAtStart(a, forest, filename)
+        else
+            null;
+        const node_id = file_node orelse indexed_node orelse return null;
+        try appendReferences(a, forest, node_id, include_declaration, &seen, &locations);
+        return locations.items;
+    }
+
+    fn fileDefinitionAtStart(a: std.mem.Allocator, forest: *const mero.Forest, filename: []const u8) !?amp.Tree.Id {
+        const id = forest.findFileId(filename) orelse return null;
+        const source = forest.mero_tree.cptr(id);
+        const node_id = source.amp_node orelse return null;
+        if (forest.amp_tree.tree.cptr(node_id).name == null)
+            return null;
+
+        // Some paths, such as configuration directives, have no indexed location.
+        if (rubr.slc.first(source.type.file.terms.items)) |term| {
+            if (term.word.ptr == source.content.ptr and (term.kind == .Amp or term.kind == .Wikilink)) {
+                var input: rubr.strng.Strange = .{ .content = term.word };
+                var meta = amp.Meta.init(a);
+                defer meta.deinit();
+                const parsed = amp.parse(&input, &meta) catch |err| switch (err) {
+                    error.OutOfMemory => return err,
+                    else => null,
+                };
+                if (parsed) |value| {
+                    var path = value;
+                    path.deinit();
+                    return null;
+                }
+            }
+        }
+        return node_id;
+    }
+
+    fn containsPosition(range: lsp.dto.Range, position: lsp.dto.Position) bool {
+        if (range.start.character == range.end.character)
+            return position.character == range.start.character;
+        return range.start.character <= position.character and
+            position.character < range.end.character;
+    }
+
+    fn appendReferences(
+        a: std.mem.Allocator,
+        forest: *const mero.Forest,
+        id: amp.Tree.Id,
+        include_declaration: bool,
+        seen: *std.StringHashMapUnmanaged(void),
+        locations: *std.ArrayList(lsp.dto.Location),
+    ) !void {
+        for (forest.amp_tree.tree.cptr(id).locations.items) |location| {
+            if (!include_declaration and location.kind != .Reference)
+                continue;
+            const pos = location.pos orelse continue;
+            const key = try std.fmt.allocPrint(a, "{s}\x00{}:{}:{}", .{
+                location.path, pos.row, pos.cols.begin, pos.cols.end,
+            });
+            if ((try seen.getOrPut(a, key)).found_existing)
+                continue;
+            try locations.append(a, try Diagnostics.location(a, forest, location.path, location.mero_id, pos));
         }
     }
 
@@ -415,19 +577,54 @@ pub const Lsp = struct {
         if (!std.mem.startsWith(u8, uri, prefix))
             return error.UnexpectedFilenameFormat;
 
-        const size = std.mem.replacementSize(u8, uri[prefix.len..], "%20", " ");
+        const encoded = uri[prefix.len..];
+        const decoded = try a.alloc(u8, encoded.len);
+        defer a.free(decoded);
 
-        const b = try a.alloc(u8, size);
-        defer a.free(b);
-
-        _ = std.mem.replace(u8, uri[prefix.len..], "%20", " ", b);
-
-        const len = try std.Io.Dir.realPathFileAbsolute(io, b, buf);
+        const path = std.Uri.percentDecodeBackwards(decoded, encoded);
+        const len = try std.Io.Dir.realPathFileAbsolute(io, path, buf);
         return buf[0..len];
     }
     fn pathToUri_(filepath: []const u8, a: std.mem.Allocator) ![]const u8 {
         const prefix = "file://";
         return try std.mem.concat(a, u8, &[_][]const u8{ prefix, filepath });
+    }
+};
+
+// Responses and diagnostic notifications can be sent from different threads.
+const Connection = struct {
+    io: std.Io,
+    server: lsp.Server,
+    output_mutex: std.Io.Mutex = .init,
+    diagnostics_enabled: bool = false,
+
+    fn send(self: *Connection, result: anytype) !void {
+        self.output_mutex.lockUncancelable(self.io);
+        defer self.output_mutex.unlock(self.io);
+        try self.server.send(result);
+    }
+
+    fn enableDiagnostics(self: *Connection, enabled: bool) void {
+        self.output_mutex.lockUncancelable(self.io);
+        defer self.output_mutex.unlock(self.io);
+        self.diagnostics_enabled = enabled;
+    }
+
+    fn publish(self: *Connection, uri: []const u8, diagnostics: []const Diagnostics.Diagnostic) !void {
+        var payload: std.Io.Writer.Allocating = .init(self.server.a);
+        defer payload.deinit();
+        try std.json.Stringify.value(.{
+            .jsonrpc = "2.0",
+            .method = "textDocument/publishDiagnostics",
+            .params = .{ .uri = uri, .diagnostics = diagnostics },
+        }, .{}, &payload.writer);
+
+        self.output_mutex.lockUncancelable(self.io);
+        defer self.output_mutex.unlock(self.io);
+        if (!self.diagnostics_enabled)
+            return;
+        try self.server.out.print("Content-Length: {}\r\n\r\n{s}", .{ payload.written().len, payload.written() });
+        try self.server.out.flush();
     }
 };
 
@@ -447,6 +644,8 @@ const ForestPP = struct {
     changed: std.Io.Condition = .init,
     thread: ?std.Thread = null,
     quit: bool = false,
+    diagnostics_enabled: bool = false,
+    diagnostics_pending: bool = false,
     requested: u64 = 1,
     completed: u64 = 0,
     current: ?*Snapshot = null,
@@ -457,6 +656,15 @@ const ForestPP = struct {
     }
 
     fn deinit(self: *Self) void {
+        if (self.current) |snapshot|
+            self.destroySnapshot(snapshot);
+    }
+
+    fn startThread(self: *Self, connection: *Connection) !void {
+        self.thread = try std.Thread.spawn(.{}, run, .{ self, connection });
+    }
+
+    fn stopThread(self: *Self) void {
         const io = self.env.io;
         if (self.thread) |thread| {
             self.mutex.lockUncancelable(io);
@@ -464,13 +672,16 @@ const ForestPP = struct {
             self.changed.broadcast(io);
             self.mutex.unlock(io);
             thread.join();
+            self.thread = null;
         }
-        if (self.current) |snapshot|
-            self.destroySnapshot(snapshot);
     }
 
-    fn startThread(self: *Self) !void {
-        self.thread = try std.Thread.spawn(.{}, run, .{self});
+    fn enableDiagnostics(self: *Self) void {
+        const io = self.env.io;
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.diagnostics_enabled = true;
+        self.changed.broadcast(io);
     }
 
     fn requestReload(self: *Self) void {
@@ -513,17 +724,20 @@ const ForestPP = struct {
         return snapshot;
     }
 
-    fn run(self: *Self) void {
+    fn run(self: *Self, connection: *Connection) void {
         const io = self.env.io;
         const poll_interval: std.Io.Duration = .fromSeconds(1);
         const refresh_interval: std.Io.Duration = .fromSeconds(5 * 60);
         var next_check = std.Io.Clock.awake.now(io);
         var next_refresh = next_check;
         var last_error: ?anyerror = null;
+        var published: ?Diagnostics = null;
+        defer if (published) |*batch| batch.deinit();
 
         while (true) {
             self.mutex.lockUncancelable(io);
             while (!self.quit and self.completed == self.requested and
+                !(self.diagnostics_enabled and self.diagnostics_pending) and
                 std.Io.Clock.awake.now(io).nanoseconds < next_check.nanoseconds)
             {
                 self.changed.waitTimeout(io, &self.mutex, .{ .deadline = next_check.withClock(.awake) }) catch {};
@@ -531,6 +745,14 @@ const ForestPP = struct {
             if (self.quit) {
                 self.mutex.unlock(io);
                 return;
+            }
+            if (self.diagnostics_enabled and self.diagnostics_pending) {
+                const snapshot = self.current.?;
+                self.diagnostics_pending = false;
+                self.mutex.unlock(io);
+                self.publishDiagnostics(connection, snapshot, &published) catch |err|
+                    std.log.err("Could not publish Champ diagnostics: {}", .{err});
+                continue;
             }
             const generation = self.requested;
             const requested = generation != self.completed;
@@ -552,6 +774,7 @@ const ForestPP = struct {
                 last_error = null;
                 retired = self.current;
                 self.current = fresh;
+                self.diagnostics_pending = true;
                 next_refresh = std.Io.Clock.awake.now(io).addDuration(refresh_interval);
             }
             // A save received during this build still needs a subsequent build.
@@ -561,5 +784,20 @@ const ForestPP = struct {
             if (retired) |snapshot|
                 self.destroySnapshot(snapshot);
         }
+    }
+
+    fn publishDiagnostics(self: *Self, connection: *Connection, snapshot: *const Snapshot, published: *?Diagnostics) !void {
+        var batch = try Diagnostics.collect(self.env.a, &snapshot.forest);
+        errdefer batch.deinit();
+        for (batch.files.keys(), batch.files.values()) |uri, diagnostics|
+            try connection.publish(uri, diagnostics.items);
+        if (published.*) |*previous| {
+            for (previous.files.keys()) |uri| {
+                if (!batch.files.contains(uri))
+                    try connection.publish(uri, &.{});
+            }
+            previous.deinit();
+        }
+        published.* = batch;
     }
 };

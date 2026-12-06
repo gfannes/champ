@@ -51,22 +51,41 @@ pub const Query = struct {
         }
     };
 
+    pub const Rank = struct {
+        tier: u2 = 2,
+        active: bool = false,
+        order: i32 = std.math.maxInt(i32),
+        date: ?amp.Date = null,
+
+        pub fn forNode(tree: *const amp.Tree, node: amp.Node) Rank {
+            const status = if (node.meta) |meta| meta.status else null;
+            const active = isActive(tree, node, status);
+            return .{
+                .tier = priorityTier(status, active),
+                .active = active,
+                .order = node.order(),
+                .date = node.date_min,
+            };
+        }
+
+        pub fn compare(a: Rank, b: Rank) std.math.Order {
+            if (a.tier != b.tier)
+                return std.math.order(a.tier, b.tier);
+            if (a.order != b.order)
+                return std.math.order(a.order, b.order);
+            return amp.Date.order(a.date, b.date);
+        }
+    };
+
     pub const Match = struct {
         id: usize,
-        tier: u2,
-        active: bool,
-        order: i32,
-        date: ?amp.Date,
+        rank: Rank,
         score: f64,
 
         fn lessThan(_: void, a: Match, b: Match) bool {
-            if (a.tier != b.tier)
-                return a.tier < b.tier;
-            if (a.order != b.order)
-                return a.order < b.order;
-            const date_order = amp.Date.order(a.date, b.date);
-            if (date_order != .eq)
-                return date_order == .lt;
+            const order = a.rank.compare(b.rank);
+            if (order != .eq)
+                return order == .lt;
             return a.score < b.score;
         }
     };
@@ -111,7 +130,7 @@ pub const Query = struct {
         const value = part[1..];
         const filter: Filter = switch (part[0]) {
             '#' => .{ .order = if (value.len == 0) null else std.fmt.parseInt(i32, value, 10) catch return error.InvalidQuery },
-            '$' => .{ .cost = if (value.len == 0) null else std.fmt.parseInt(u32, value, 10) catch return error.InvalidQuery },
+            '$' => .{ .cost = if (value.len == 0) null else (amp.Cost.parse(value) orelse return error.InvalidQuery).value },
             '@' => .{ .worker = value },
             '=' => .{ .wbs = if (value.len == 0) null else try parseWbs(value) },
             else => blk: {
@@ -199,13 +218,9 @@ pub const Query = struct {
             }
 
             const score = (try self.distance(tree, id, node)) orelse continue;
-            const active = isActive(tree, node, status);
             try matches.append(self.a, .{
                 .id = id,
-                .tier = priorityTier(status, active),
-                .active = active,
-                .order = node.order(),
-                .date = node.date_min,
+                .rank = .forNode(tree, node),
                 .score = score,
             });
         }

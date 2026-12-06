@@ -17,7 +17,8 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
         var is_exclusive = strange.popChar('^');
 
         if (strange.popChar('$')) {
-            meta.cost = Meta.Cost{ .value = strange.popInt(u32) orelse return error.InvalidCost };
+            meta.cost = Meta.Cost.parse(strange.str()) orelse return error.InvalidCost;
+            _ = strange.popAll();
             return null;
         } else if (strange.popChar('#')) {
             const relative = if (strange.front()) |ch| ch == '+' or ch == '-' else false;
@@ -25,14 +26,6 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
                 return error.CannotBeRelativeAndExclusive;
             meta.order = Meta.Order{ .value = strange.popInt(i32) orelse return error.InvalidOrder, .relative = relative, .is_exclusive = is_exclusive };
             return null;
-        } else if (strange.popChar('@')) {
-            const name = strange.popAll() orelse return error.InvalidWorker;
-            try meta.appendWorker(Meta.Worker{ .name = name, .is_exclusive = is_exclusive });
-            var path = Path.init(meta.a);
-            errdefer path.deinit();
-            try path.parts.append(path.a, .{ .content = "worker", .is_exclusive = is_exclusive });
-            try path.parts.append(path.a, .{ .content = name });
-            return path;
         } else if (strange.popChar('=')) {
             meta.wbs = Meta.Wbs.parse(strange, .{});
             return null;
@@ -46,8 +39,10 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
             var path = Path.init(meta.a);
             errdefer path.deinit();
             path.is_definition = strange.popChar('&');
+            path.is_worker = strange.popChar('@');
             path.is_absolute = strange.popChar(':');
             path.is_config = strange.popChar('.');
+            const worker_is_exclusive = is_exclusive;
 
             while (strange.popCharBack(':')) {}
             path.is_dependency = strange.popCharBack('&');
@@ -68,6 +63,13 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
                 is_exclusive = strange.popChar('^');
             }
 
+            if (path.is_worker) {
+                const worker = rubr.slc.last(path.parts.items) orelse return error.InvalidWorker;
+                if (worker.content.len == 0 or path.is_config)
+                    return error.InvalidWorker;
+                if (!path.is_definition)
+                    try meta.appendWorker(.{ .name = worker.content, .is_exclusive = worker_is_exclusive });
+            }
             return path;
         }
     } else if (strange.popStr("[[") and strange.popStrBack("]]")) {
@@ -108,6 +110,27 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
     return error.ExpectedAmp;
 }
 
+test "worker paths distinguish definitions from assignments" {
+    const a = std.testing.allocator;
+    var meta = Meta.init(a);
+    defer meta.deinit();
+
+    var input: rubr.strng.Strange = .{ .content = "&&@lander" };
+    var definition = (try parse(&input, &meta)).?;
+    defer definition.deinit();
+    try std.testing.expect(definition.is_worker and definition.is_definition);
+    try std.testing.expectEqualStrings("lander", definition.parts.items[0].content);
+    try std.testing.expectEqual(0, meta.workers.items.len);
+
+    input.content = "&@:person:lander";
+    var reference = (try parse(&input, &meta)).?;
+    defer reference.deinit();
+    try std.testing.expect(reference.is_worker and reference.is_absolute and !reference.is_definition);
+    try std.testing.expectEqual(2, reference.parts.items.len);
+    try std.testing.expectEqualStrings("person", reference.parts.items[0].content);
+    try std.testing.expectEqualStrings("lander", meta.workers.items[0].name);
+}
+
 test "amp.parse" {
     const ut = std.testing;
 
@@ -131,8 +154,8 @@ test "amp.parse" {
         .{ .repr = "&$123", .exp = "&_cost:123" },
         .{ .repr = "&#123", .exp = "&_order:123" },
         .{ .repr = "&#-123", .exp = "&_order:-123" },
-        .{ .repr = "&@geert", .exp = "&worker:geert" },
-        .{ .repr = "&^@geert", .exp = "&^worker:geert" },
+        .{ .repr = "&@geert", .exp = "&@geert" },
+        .{ .repr = "&^@geert", .exp = "&^@geert" },
         .{ .repr = "&?proj", .exp = "&_wbs:project" },
         .{ .repr = "&todo", .exp = "&_status:todo" },
         .{ .repr = "&go", .exp = "&_status:go" },

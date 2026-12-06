@@ -28,6 +28,7 @@ const Parts = std.ArrayList(Part);
 a: std.mem.Allocator,
 
 is_definition: bool = false, // `&&name`
+is_worker: bool = false, // `&@name` or `&&@name`
 is_absolute: bool = false, // `&&:name`
 is_dependency: bool = false, // `&name&`
 is_config: bool = false, // `&.name`
@@ -42,6 +43,7 @@ pub fn deinit(self: *Self) void {
 pub fn copy(self: Self, a: std.mem.Allocator) !Self {
     var res = Self.init(a);
     res.is_definition = self.is_definition;
+    res.is_worker = self.is_worker;
     res.is_absolute = self.is_absolute;
     res.is_dependency = self.is_dependency;
     for (self.parts.items) |part|
@@ -105,11 +107,16 @@ pub fn extend(self: *Self, rhs: Self) !void {
 
 pub fn format(self: Self, w: *std.Io.Writer) !void {
     try w.print("&", .{});
+    const exclusive_worker = self.is_worker and self.parts.items.len > 0 and self.parts.items[0].is_exclusive;
+    if (exclusive_worker)
+        try w.writeByte('^');
     if (self.is_definition)
         try w.print("&", .{});
+    if (self.is_worker)
+        try w.writeByte('@');
     var prefix: []const u8 = if (self.is_absolute) ":" else "";
-    for (self.parts.items) |part| {
-        const exclusive_str = if (part.is_exclusive) "^" else "";
+    for (self.parts.items, 0..) |part, i| {
+        const exclusive_str = if (part.is_exclusive and !(exclusive_worker and i == 0)) "^" else "";
         try w.print("{s}{s}{s}", .{ prefix, exclusive_str, part.content });
         prefix = ":";
     }

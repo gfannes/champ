@@ -166,4 +166,21 @@ pub fn show(self: *Self) !void {
         n.attr("node_count", amp_nodes.len);
         n.attr("node_bytes", amp_nodes.len * @sizeOf(@TypeOf(amp_nodes[0])));
     }
+
+    {
+        var n = root.node("Issues");
+        defer n.deinit();
+        n.attr("count", self.forest.issues.items.len);
+        for (self.forest.issues.items) |issue| {
+            const message = try issue.message(self.forest, self.env.a);
+            defer self.env.a.free(message);
+            var item = n.node("Issue");
+            defer item.deinit();
+            item.attr("kind", @tagName(issue.kind));
+            item.attr("file", issue.filepath);
+            item.attr("line", issue.pos.row + 1);
+            item.attr("column", issue.pos.cols.begin + 1);
+            item.attr("message", message);
+        }
+    }
 }

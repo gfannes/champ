@@ -44,6 +44,7 @@ pub const Location = struct {
 
 a: std.mem.Allocator,
 name: ?[]const u8 = null,
+is_worker: bool = false,
 locations: std.ArrayList(Location) = .empty,
 def_count: usize = 0,
 ancestors: std.ArrayList(usize) = .empty,
@@ -192,6 +193,8 @@ pub fn write(self: Self, parent: *rubr.naft.Node) void {
 
     if (self.name) |name|
         n.attr("name", name);
+    if (self.is_worker)
+        n.attr("is_worker", true);
     if (self.date_min) |date_min|
         n.attr("date_min", date_min);
 

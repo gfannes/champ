@@ -5,6 +5,7 @@ const cfg = @import("../cfg.zig");
 const mero = @import("../mero.zig");
 const amp = @import("../amp.zig");
 const filex = @import("../filex.zig");
+const Rank = @import("../qry.zig").Query.Rank;
 
 const rubr = @import("../rubr.zig");
 const Env = rubr.Env;
@@ -30,7 +31,58 @@ pub const Error = error{
 pub const Forest = struct {
     const Self = @This();
 
+    pub const Issue = struct {
+        pub const Kind = union(enum) {
+            unresolved,
+            ambiguous: amp.Tree.Resolution,
+            invalid_amp: anyerror,
+            invalid_config: anyerror,
+            missing_parent,
+            unsupported_extension,
+        };
+
+        kind: Kind,
+        filepath: []const u8,
+        token: []const u8,
+        pos: filex.Pos = .{},
+        mero_id: ?mero.Tree.Id = null,
+        rank: Rank = .{},
+
+        pub fn message(self: Issue, forest: *const Forest, a: std.mem.Allocator) ![]const u8 {
+            return switch (self.kind) {
+                .unresolved => std.fmt.allocPrint(a, "Unresolved reference '{s}'", .{self.token}),
+                .invalid_amp => |err| std.fmt.allocPrint(a, "Invalid AMP '{s}': {s}", .{ self.token, @errorName(err) }),
+                .invalid_config => |err| std.fmt.allocPrint(a, "Invalid configuration '{s}': {s}", .{ self.token, @errorName(err) }),
+                .missing_parent => std.fmt.allocPrint(a, "No parent definition for '{s}'; treated as absolute", .{self.token}),
+                .unsupported_extension => std.fmt.allocPrint(a, "Unsupported extension '{s}'", .{self.token}),
+                .ambiguous => |resolution| blk: {
+                    var out = std.Io.Writer.Allocating.init(a);
+                    defer out.deinit();
+                    try out.writer.print("Ambiguous reference '{s}': ", .{self.token});
+                    try writeCandidate(forest, a, &out.writer, resolution.id);
+                    for (resolution.alternatives) |id| {
+                        try out.writer.writeAll(", ");
+                        try writeCandidate(forest, a, &out.writer, id);
+                    }
+                    break :blk try out.toOwnedSlice();
+                },
+            };
+        }
+
+        fn writeCandidate(forest: *const Forest, a: std.mem.Allocator, out: *std.Io.Writer, id: amp.Tree.Id) !void {
+            var path = try forest.amp_tree.ampPath(a, id);
+            defer path.deinit();
+            path.is_absolute = true;
+            try out.print("{f}", .{path});
+        }
+
+        fn lessThan(_: void, a: Issue, b: Issue) bool {
+            return a.rank.compare(b.rank) == .lt;
+        }
+    };
+
     env: Env,
+    issues: std.ArrayList(Issue) = .empty,
     aral: std.heap.ArenaAllocator = undefined,
     valid: bool = false,
     mero_tree: mero.Tree = undefined,
@@ -97,6 +149,13 @@ pub const Forest = struct {
 
         try s.mark(.{ .ix = 4, .name = "aggregateData" });
         try self.amp_tree.aggregateData();
+        for (self.issues.items) |*issue| {
+            const id = issue.mero_id orelse continue;
+            const source = self.mero_tree.cptr(id);
+            if (source.amp_node) |node_id|
+                issue.rank = .forNode(&self.amp_tree, self.amp_tree.tree.cptr(node_id).*);
+        }
+        std.sort.block(Issue, self.issues.items, {}, Issue.lessThan);
 
         try s.stop();
 
@@ -106,11 +165,33 @@ pub const Forest = struct {
     }
 
     pub fn findFile(self: *Self, name: []const u8) ?mero.Tree.Entry {
+        const id = self.findFileId(name) orelse return null;
+        return .{ .id = id, .data = self.mero_tree.ptr(id) };
+    }
+
+    pub fn findFileId(self: *const Self, name: []const u8) ?mero.Tree.Id {
         for (self.mero_tree.root_ids.items) |root_id| {
-            if (self.findFile_(name, root_id)) |file|
-                return file;
+            if (self.findFileId_(name, root_id)) |id|
+                return id;
         }
         return null;
+    }
+
+    pub fn sourceLine(self: *const Self, mero_id: ?mero.Tree.Id, row: usize) ![]const u8 {
+        var id = mero_id;
+        while (id) |current| {
+            const node = self.mero_tree.cptr(current);
+            if (node.type == .file) {
+                var lines = std.mem.splitScalar(u8, node.content, '\n');
+                for (0..row) |_| {
+                    if (lines.next() == null)
+                        return &.{};
+                }
+                return lines.next() orelse &.{};
+            }
+            id = if (try self.mero_tree.parent(current)) |parent| parent.id else null;
+        }
+        return &.{};
     }
 
     fn loadGrove(self: *Self, cfg_grove: *const cfg.file.Grove) !void {
@@ -119,6 +200,7 @@ pub const Forest = struct {
             const Stack = std.ArrayList(usize);
 
             env: Env,
+            issues: *std.ArrayList(Issue),
             aa: std.mem.Allocator,
             cfg_grove: *const cfg.file.Grove,
             tree: *mero.Tree,
@@ -220,12 +302,16 @@ pub const Forest = struct {
                             var parser = try mero.Parser.init(my.env.a, file_nid, my.tree);
                             try parser.parse();
                         } else {
-                            std.log.warn("Unsupported extension '{s}' for '{}' '{s}'", .{ my_ext, dir, filepath });
+                            try my.issues.append(my.aa, .{
+                                .kind = .unsupported_extension,
+                                .filepath = try my.aa.dupe(u8, filepath),
+                                .token = try my.aa.dupe(u8, my_ext),
+                            });
                         }
                     },
                 }
             }
-        }{ .env = self.env, .aa = self.aral.allocator(), .cfg_grove = cfg_grove, .tree = &self.mero_tree };
+        }{ .env = self.env, .aa = self.aral.allocator(), .cfg_grove = cfg_grove, .tree = &self.mero_tree, .issues = &self.issues };
         defer cb.deinit();
 
         var dir = std.Io.Dir.openDirAbsolute(self.env.io, cfg_grove.filepath, .{}) catch |err| {
@@ -250,6 +336,7 @@ pub const Forest = struct {
             const My = @This();
 
             env: Env,
+            issues: *std.ArrayList(Issue),
             aa: std.mem.Allocator,
             mero_tree: *const mero.Tree,
             amp_tree: *amp.Tree,
@@ -284,6 +371,14 @@ pub const Forest = struct {
                         var is_first_definition: bool = true;
 
                         for (text.terms.slice) |term| {
+                            const last_newline = switch (term.kind) {
+                                .Newline, .Code, .Formula => std.mem.lastIndexOfScalar(u8, term.word, '\n'),
+                                else => null,
+                            };
+                            defer if (last_newline) |offset| {
+                                line += std.mem.count(u8, term.word, "\n");
+                                cols.end = term.word.len - offset - 1;
+                            };
                             cols.begin = cols.end;
                             cols.end += term.word.len;
 
@@ -303,10 +398,17 @@ pub const Forest = struct {
                                         } else {
                                             const grove_id = my.grove_id orelse return error.ExpectedGroveId;
 
-                                            const amp_node = (try my.amp_tree.resolve(ap.*, my.grove_id, my.filepath, line)) orelse rv: {
-                                                std.log.warn("Could not resolve '{s}' at '{s}':{}", .{ term.word, my.filepath, line + 1 });
-                                                break :rv try my.amp_tree.addPhony(ap.*);
-                                            };
+                                            const resolution = try my.amp_tree.resolve(ap.*, my.grove_id, my.aa);
+                                            const amp_node = if (resolution) |r| r.id else try my.amp_tree.addPhony(ap.*);
+                                            if (resolution == null or resolution.?.alternatives.len != 0) {
+                                                try my.issues.append(my.aa, .{
+                                                    .kind = if (resolution) |r| .{ .ambiguous = r } else .unresolved,
+                                                    .filepath = my.filepath,
+                                                    .token = term.word,
+                                                    .pos = .{ .row = line, .cols = cols },
+                                                    .mero_id = entry.id,
+                                                });
+                                            }
                                             if (n.amp_node) |n_amp_node| {
                                                 if (ap.is_dependency) {
                                                     _ = try my.amp_tree.addAncestralDependency(amp_node, n_amp_node);
@@ -319,12 +421,17 @@ pub const Forest = struct {
                                         }
                                     }
                                 } else |err| {
-                                    std.log.warn("Could not parse amp in '{s}':{} {}", .{ my.filepath, line, err });
+                                    if (err == error.OutOfMemory)
+                                        return err;
+                                    try my.issues.append(my.aa, .{
+                                        .kind = .{ .invalid_amp = err },
+                                        .filepath = my.filepath,
+                                        .token = term.word,
+                                        .pos = .{ .row = line, .cols = cols },
+                                        .mero_id = entry.id,
+                                    });
                                     continue;
                                 }
-                            } else if (term.kind == .Newline) {
-                                line += term.word.len;
-                                cols = .{};
                             }
                         }
                     },
@@ -335,6 +442,7 @@ pub const Forest = struct {
             .aa = self.aral.allocator(),
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
+            .issues = &self.issues,
         };
         try self.mero_tree.dfsAll(&cb);
     }
@@ -370,6 +478,7 @@ pub const Forest = struct {
             };
 
             env: Env,
+            issues: *std.ArrayList(Issue),
             mero_tree: *mero.Tree,
             amp_tree: *amp.Tree,
             arena: std.mem.Allocator,
@@ -423,7 +532,7 @@ pub const Forest = struct {
                         if (n.amp_node == null)
                             n.amp_node = an;
                         if (push_to_parents)
-                            my.setParentAmpNodes(an) catch {};
+                            my.setParentAmpNodes(an, entry.id) catch {};
                         my.amp_tree.updateMeta(an, i.meta) catch {};
                         if (my.parentAmpNode(1)) |parent_an| {
                             std.log.debug("parent_an {any}", .{parent_an});
@@ -538,6 +647,7 @@ pub const Forest = struct {
                             cols.end += term.word.len;
 
                             if (term.kind == .Amp or term.kind == .Checkbox or term.kind == .Capital) {
+                                const had_amp_node = create_amp_node;
                                 create_amp_node = true;
 
                                 var strange = rubr.strng.Strange{ .content = term.word };
@@ -551,7 +661,16 @@ pub const Forest = struct {
                                         if (ap.is_config) {
                                             // &. contains configuration data
                                             std.log.info("Found configuration data {f} from '{s}'", .{ ap.*, n.filepath });
-                                            try my.setConfigurationData(ap.*);
+                                            my.setConfigurationData(ap.*) catch |err| {
+                                                create_amp_node = had_amp_node;
+                                                try my.issues.append(my.arena, .{
+                                                    .kind = .{ .invalid_config = err },
+                                                    .filepath = my.filepath,
+                                                    .token = term.word,
+                                                    .pos = .{ .row = line, .cols = cols },
+                                                    .mero_id = entry.id,
+                                                });
+                                            };
                                         } else if (ap.is_definition) {
                                             // Make the amp.Path absolute if necessary
                                             if (!ap.is_absolute) {
@@ -583,7 +702,13 @@ pub const Forest = struct {
                                                     try ap.prepend(parent_ap);
                                                     ap.is_definition = true;
                                                 } else {
-                                                    std.log.warn("Could not find parent def for non-absolute '{f}' in '{s}', making it absolute as it is", .{ ap, my.filepath });
+                                                    try my.issues.append(my.arena, .{
+                                                        .kind = .missing_parent,
+                                                        .filepath = my.filepath,
+                                                        .token = term.word,
+                                                        .pos = .{ .row = line, .cols = cols },
+                                                        .mero_id = entry.id,
+                                                    });
                                                     ap.is_absolute = true;
                                                 }
                                             }
@@ -599,7 +724,9 @@ pub const Forest = struct {
                                         }
                                     }
                                 } else |err| {
-                                    std.log.warn("Could not parse amp in '{s}':{} {}", .{ my.filepath, line, err });
+                                    // The reference pass records parse failures once.
+                                    if (err == error.OutOfMemory)
+                                        return err;
                                     continue;
                                 }
                             } else if (term.kind == .Newline) {
@@ -648,7 +775,7 @@ pub const Forest = struct {
                 }
             }
 
-            fn setParentAmpNodes(my: *My, amp_node: amp.Tree.Id) !void {
+            fn setParentAmpNodes(my: *My, amp_node: amp.Tree.Id, mero_id: mero.Tree.Id) !void {
                 const file = rubr.slc.getBackPtr(my.info_path.items, 1) orelse return error.NoData;
                 if (file.kind != .file)
                     return;
@@ -658,6 +785,8 @@ pub const Forest = struct {
                     _ = try my.amp_tree.addAncestralDependency(amp_node, file_id);
                 // We use amp_node instead of the any pre-existing File amp.Node
                 file.amp_node = amp_node;
+                if (try my.mero_tree.parent(mero_id)) |parent|
+                    parent.data.amp_node = amp_node;
 
                 if (amp.is_folder_metadata_fp(file.kind.file)) {
                     const folder = rubr.slc.getBackPtr(my.info_path.items, 2) orelse return error.NoData;
@@ -689,7 +818,7 @@ pub const Forest = struct {
                 return std.mem.eql(u8, ap.parts.items[ix].content, str);
             }
 
-            fn setConfigurationData(my: *My, ap: amp.Path) !void {
+            fn setConfigurationData(my: *My, ap: amp.Path) error{ FoundConfigurationDataOutsideMetadataFile, UnknownConfigurationData }!void {
                 // We will directly store the configuration data into the Folder Info
                 var maybe_folder_info: ?*Info = null;
                 var rit = std.mem.reverseIterator(my.info_path.items);
@@ -729,22 +858,23 @@ pub const Forest = struct {
             .env = self.env,
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
+            .issues = &self.issues,
             .arena = self.aral.allocator(),
         };
         defer cb.deinit();
         try self.mero_tree.dfsAll(&cb);
     }
 
-    fn findFile_(self: *Self, name: []const u8, id: mero.Tree.Id) ?mero.Tree.Entry {
-        const n = self.mero_tree.ptr(id);
+    fn findFileId_(self: *const Self, name: []const u8, id: mero.Tree.Id) ?mero.Tree.Id {
+        const n = self.mero_tree.cptr(id);
         switch (n.type) {
             .file => {
                 if (std.mem.endsWith(u8, n.filepath, name))
-                    return mero.Tree.Entry{ .id = id, .data = n };
+                    return id;
             },
             .folder => {
                 for (self.mero_tree.childIds(id)) |child_id| {
-                    if (self.findFile_(name, child_id)) |file|
+                    if (self.findFileId_(name, child_id)) |file|
                         return file;
                 }
             },

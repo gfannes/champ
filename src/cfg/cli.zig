@@ -10,7 +10,7 @@ const Error = error{
     ModeDoesNotSupportExtra,
     ExpectedNumber,
     ExpectedOrder,
-    OpenRequiresPlanOrSearch,
+    OpenRequiresCheckPlanOrSearch,
 };
 
 pub const Mode = enum {
@@ -131,8 +131,8 @@ pub const Args = struct {
                 }
             }
         }
-        if (self.open and self.mode != .Plan and self.mode != .Search)
-            return error.OpenRequiresPlanOrSearch;
+        if (self.open and self.mode != .Check and self.mode != .Plan and self.mode != .Search)
+            return error.OpenRequiresCheckPlanOrSearch;
     }
 
     pub fn configPath(self: Self) !rubr.fs.Path {
@@ -167,8 +167,8 @@ pub const Args = struct {
             "    -s  --scan           Scan\n" ++
             "    -P  --parse          Parse\n" ++
             "    -O  --max-order      Maximum order to show\n" ++
-            "    -o  --open           Open matching plan or search files in Helix\n" ++
-            "    -n  --number COUNT   Limit the number of files opened\n" ++
+            "    -o  --open           Open check issues or matching plan/search files in Helix\n" ++
+            "    -n  --number COUNT   Limit the number of issues or files opened\n" ++
             "        --output DIR     Output directory for export\n" ++
             "    -r  --reverse        Show highest-priority results first\n" ++
             "    -a  --all        Show all\n" ++

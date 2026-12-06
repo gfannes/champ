@@ -47,9 +47,9 @@ pub fn call(self: *Self, max_order: i32, query_inputs: []const []const u8) !void
         try self.all_entries.append(self.env.a, .{
             .filepath = location.path,
             .content = source.content,
-            .date = match.date,
-            .order = match.order,
-            .active = match.active,
+            .date = match.rank.date,
+            .order = match.rank.order,
+            .active = match.rank.active,
             .rows = source.content_rows,
             .cols = source.content_cols,
         });
