@@ -24,9 +24,15 @@ Use `champ plan` or `champ search` with the [query language](doc/query.md). For 
 
 Terminal output shows results from lowest to highest priority. Adjacent results from the same file share a heading, and a file can appear under multiple headings. Use `--reverse` to show the highest-priority results first.
 
-Use `--open` with either command to open matching files in Helix. Champ opens each file once, at its first result in query order. For example, `champ plan --open --number 5 '#'` opens up to five distinct files with explicitly ordered nodes.
+Use `--edit` with either command to open matching files in Helix. Champ opens each file once, at its first result in query order. For example, `champ plan --edit --number 5 '#'` opens up to five distinct files with explicitly ordered nodes.
 
 Use `--output DIR` to set the export output directory.
+
+## Browse the AMP tree
+
+Run `champ ch amp -o tree.html` to write a standalone HTML report with expandable branches and links to dependencies. Use `-o tree.md` for a linked Markdown outline and node sections. With Marksman active in Helix, use `gd` on a link and `Ctrl-o` to return.
+
+Use `-o tree.naft` to save the usual check output to a file. Without `-o`, check output goes to the terminal. The long form is `--open FILE`.
 
 ## LSP workspace symbols
 
@@ -34,7 +40,7 @@ With `champ lsp` configured in Helix, press `Space S` to open the workspace symb
 
 Champ indexes files on disk. Saving in the editor or running the LSP `reload` command refreshes the index. Champ also refreshes it periodically to pick up changes made outside the editor.
 
-Use `Space d` to see Champ diagnostics for the current file and `Space D` for all indexed files. Ambiguous references also appear as informational diagnostics at their candidate definitions. Saving a fix updates the diagnostics after the next successful reload. For a terminal list ranked by status, effective order, and date, run `champ ch`. Use `champ ch -o -n 10` to open the ten highest-priority issue locations in Helix.
+Use `Space d` to see Champ diagnostics for the current file and `Space D` for all indexed files. Ambiguous references also appear as informational diagnostics at their candidate definitions. Saving a fix updates the diagnostics after the next successful reload. For a terminal list ranked by status, effective order, and date, run `champ ch`. Use `champ ch -e -n 10` to open the ten highest-priority issue locations in Helix.
 
 ## Syntax
 

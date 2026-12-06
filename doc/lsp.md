@@ -55,6 +55,8 @@ Use `Space d` to see diagnostics associated with the current file and `Space D` 
 
 Champ publishes recoverable loading issues, including unresolved references, ambiguities, invalid annotations and configuration, missing parent definitions, and unsupported extensions. An ambiguous reference is a warning at the reference itself. Candidate definitions in other files also receive informational diagnostics so the ambiguity appears in their file pickers.
 
-Champ builds its index from saved files. A save, a watched-file notification, or the `reload` code action (`Space a` in Helix) requests a background reload. Champ checks for configuration changes about once a second and refreshes the forest every five minutes. Requests can use the previous successful snapshot while its replacement builds. Requests that need the index have no result until the first snapshot is available.
+Champ builds its index from saved files. Saving a known file normally reparses that file and rebuilds AMP dependencies and diagnostics across all groves. Requests wait during this in-place update. Replaced file data stays allocated until the next full reload.
 
-After a successful reload, Champ publishes the current diagnostics and clears issues that have been fixed. Helix controls diagnostic picker ordering. Use `champ ch` for the list ranked by status, effective order, and date, or `champ ch -o -n 10` to open the ten highest-priority issue locations in Helix.
+Watched-file notifications, the `reload` code action (`Space a` in Helix), and saves that cannot be handled in place trigger a full reload. Champ checks for configuration changes about once a second and performs a full refresh every five minutes. Requests can use the previous successful snapshot while a full reload builds. The index becomes available after the first successful load.
+
+After a successful reload, Champ publishes the current diagnostics and clears issues that have been fixed. Helix controls diagnostic picker ordering. Use `champ ch` for the list ranked by status, effective order, and date, or `champ ch -e -n 10` to open the ten highest-priority issue locations in Helix.

@@ -10,8 +10,13 @@ const Error = error{
     ModeDoesNotSupportExtra,
     ExpectedNumber,
     ExpectedOrder,
-    OpenRequiresCheckPlanOrSearch,
+    EditRequiresCheckPlanOrSearch,
+    ExpectedReportFilename,
+    OpenRequiresCheck,
+    UnsupportedReportExtension,
 };
+
+pub const ReportFormat = enum { naft, md, html };
 
 pub const Mode = enum {
     Search,
@@ -44,7 +49,9 @@ pub const Args = struct {
     details: u8 = 0,
     all: bool = false,
     output: ?[]const u8 = null,
-    open: bool = false,
+    edit: bool = false,
+    report_filename: ?[]const u8 = null,
+    report_format: ReportFormat = .naft,
     number: ?usize = null,
     extra: Strings = undefined,
 
@@ -74,7 +81,12 @@ pub const Args = struct {
                 if (self.args.pop()) |x|
                     try self.groves.append(self.env.aa, x.arg);
             } else if (arg.is("-o", "--open")) {
-                self.open = true;
+                const filename = (self.args.pop() orelse return error.ExpectedReportFilename).arg;
+                if (std.mem.startsWith(u8, filename, "-"))
+                    return error.ExpectedReportFilename;
+                self.report_filename = filename;
+            } else if (arg.is("-e", "--edit")) {
+                self.edit = true;
             } else if (arg.is("-n", "--number")) {
                 const count = self.args.pop() orelse return error.ExpectedNumber;
                 self.number = try count.as(usize);
@@ -131,8 +143,15 @@ pub const Args = struct {
                 }
             }
         }
-        if (self.open and self.mode != .Check and self.mode != .Plan and self.mode != .Search)
-            return error.OpenRequiresCheckPlanOrSearch;
+        if (self.edit and self.mode != .Check and self.mode != .Plan and self.mode != .Search)
+            return error.EditRequiresCheckPlanOrSearch;
+        if (self.report_filename) |filename| {
+            if (self.mode != .Check) return error.OpenRequiresCheck;
+            const extension = std.fs.path.extension(filename);
+            if (extension.len == 0) return error.UnsupportedReportExtension;
+            self.report_format = std.meta.stringToEnum(ReportFormat, extension[1..]) orelse
+                return error.UnsupportedReportExtension;
+        }
     }
 
     pub fn configPath(self: Self) !rubr.fs.Path {
@@ -167,7 +186,8 @@ pub const Args = struct {
             "    -s  --scan           Scan\n" ++
             "    -P  --parse          Parse\n" ++
             "    -O  --max-order      Maximum order to show\n" ++
-            "    -o  --open           Open check issues or matching plan/search files in Helix\n" ++
+            "    -e  --edit           Open check issues or matching plan/search files in Helix\n" ++
+            "    -o  --open    FILE   Write check output to .naft, .md, or .html\n" ++
             "    -n  --number COUNT   Limit the number of issues or files opened\n" ++
             "        --output DIR     Output directory for export\n" ++
             "    -r  --reverse        Show highest-priority results first\n" ++

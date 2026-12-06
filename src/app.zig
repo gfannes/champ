@@ -133,7 +133,7 @@ pub const App = struct {
 
                     try obj.call(self.cli_args.extra.items);
                     try obj.show(self.cli_args.details > 0, !self.cli_args.reverse);
-                    if (self.cli_args.open)
+                    if (self.cli_args.edit)
                         try self.openFiles(obj.all_entries.items);
                 },
                 cfg.cli.Mode.Export => {
@@ -160,7 +160,7 @@ pub const App = struct {
 
                     try obj.call(self.cli_args.max_order, self.cli_args.extra.items);
                     try obj.show(self.cli_args.all, self.cli_args.details > 0, !self.cli_args.reverse);
-                    if (self.cli_args.open)
+                    if (self.cli_args.edit)
                         try self.openFiles(obj.all_entries.items);
                 },
                 cfg.cli.Mode.Check => {
@@ -174,8 +174,12 @@ pub const App = struct {
                     defer obj.deinit();
 
                     try obj.call(self.cli_args.extra.items, self.cli_args.details);
-                    try obj.show();
-                    if (self.cli_args.open)
+                    if (self.cli_args.report_filename) |filename| {
+                        try obj.writeReport(filename, self.cli_args.report_format);
+                    } else {
+                        try obj.show(self.env.stdout);
+                    }
+                    if (self.cli_args.edit)
                         try self.openIssues(forest);
                 },
                 cfg.cli.Mode.Perf => {

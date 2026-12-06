@@ -84,6 +84,8 @@ pub const Forest = struct {
     env: Env,
     issues: std.ArrayList(Issue) = .empty,
     aral: std.heap.ArenaAllocator = undefined,
+    analysis_arena: std.heap.ArenaAllocator = undefined,
+    load_issues: []const Issue = &.{},
     valid: bool = false,
     mero_tree: mero.Tree = undefined,
     amp_tree: amp.Tree = undefined,
@@ -101,6 +103,7 @@ pub const Forest = struct {
         self.amp_tree = try amp.Tree.init(self.env.a);
         self.aral = std.heap.ArenaAllocator.init(self.env.a);
         self.mero_tree = mero.Tree.init(self.env.a);
+        self.analysis_arena = std.heap.ArenaAllocator.init(self.env.a);
     }
     pub fn deinit(self: *Self) void {
         var cb = struct {
@@ -111,6 +114,7 @@ pub const Forest = struct {
         self.mero_tree.each(&cb) catch {};
         self.mero_tree.deinit();
         self.amp_tree.deinit();
+        self.analysis_arena.deinit();
         self.aral.deinit();
     }
     pub fn reinit(self: *Self) !void {
@@ -138,6 +142,14 @@ pub const Forest = struct {
                 try self.loadGrove(&cfg_grove);
         }
 
+        self.load_issues = self.issues.items;
+        self.issues = .empty;
+        try self.analyze(&s);
+        self.valid = true;
+    }
+
+    fn analyze(self: *Self, s: *rubr.profile.Scope) !void {
+        try self.issues.appendSlice(self.analysis_arena.allocator(), self.load_issues);
         try s.mark(.{ .ix = 1, .name = "createDefs" });
         try self.createDefs();
 
@@ -160,8 +172,101 @@ pub const Forest = struct {
         try s.stop();
 
         std.log.info("Duration measurements for loading and parsing the data:\n{f}", .{s});
+    }
 
-        self.valid = true;
+    // Detached nodes stay in the backing array with their original IDs until deinit.
+    pub fn reloadFile(self: *Self, config: *const cfg.file.Config, filepath: []const u8) !bool {
+        const tree = &self.mero_tree;
+        var file_id: ?mero.Tree.Id = null;
+        for (tree.nodes.items, 0..) |node, id| {
+            if (node.parent_id == null or node.data.type != .file or
+                !std.mem.eql(u8, node.data.filepath, filepath)) continue;
+
+            // Multiple groves can index the same file. Refresh them together with a full reload.
+            if (file_id != null) return false;
+            file_id = id;
+        }
+        const old_id = file_id orelse return false;
+        const parent_id = (try tree.parent(old_id)).?.id;
+
+        var root_id = parent_id;
+        while (try tree.parent(root_id)) |parent| root_id = parent.id;
+        const grove_id = tree.cptr(root_id).type.folder.grove_id orelse return false;
+        const file = try std.Io.Dir.openFileAbsolute(self.env.io, filepath, .{});
+        defer file.close(self.env.io);
+        const stat = try file.stat(self.env.io);
+        for (config.groves) |grove| {
+            if (grove.id == grove_id) {
+                if (grove.max_size) |max_size| {
+                    if (stat.size >= max_size) return false;
+                }
+                break;
+            }
+        }
+
+        var s: rubr.profile.Scope = .{ .a = self.env.a, .io = self.env.io };
+        try s.init(5);
+        defer s.deinit();
+        try s.start(.{ .ix = 0, .name = "reloadFile" });
+
+        const old_count = tree.nodes.items.len;
+        const child_count = tree.childIds(parent_id).len;
+        const child_index = std.mem.indexOfScalar(mero.Tree.Id, tree.childIds(parent_id), old_id) orelse
+            return error.ExpectedFileChild;
+        const old_node = tree.cptr(old_id).*;
+        var buffer: [1024]u8 = undefined;
+        var reader = file.reader(self.env.io, &buffer);
+        const content = try reader.interface.readAlloc(self.aral.allocator(), stat.size);
+
+        errdefer {
+            // Drop only the failed replacement from traversal, including on partial addChild failure.
+            const parent = &tree.nodes.items[parent_id];
+            parent.child_ids.items.len = child_count;
+            parent.child_ids.items[child_index] = old_id;
+            tree.nodes.items[old_id].parent_id = parent_id;
+            if (tree.nodes.items.len > old_count)
+                tree.nodes.items[old_count].parent_id = null;
+        }
+        const entry = try tree.addChild(parent_id);
+        entry.data.* = .{
+            .a = self.env.a,
+            .type = .{ .file = .{ .language = old_node.type.file.language } },
+            .filepath = old_node.filepath,
+            .content = content,
+        };
+        var parser = try mero.Parser.init(self.env.a, entry.id, tree);
+        try parser.parse();
+        const children = &tree.nodes.items[parent_id].child_ids;
+        children.items[child_index] = entry.id;
+        children.items.len = child_count;
+        tree.nodes.items[old_id].parent_id = null;
+
+        const old_issues = self.issues;
+        const old_arena = self.analysis_arena;
+        var old_amp = self.amp_tree;
+        const mappings = try self.env.a.alloc(?amp.Tree.Id, old_count);
+        defer self.env.a.free(mappings);
+        self.amp_tree = try amp.Tree.init(self.env.a);
+        self.analysis_arena = std.heap.ArenaAllocator.init(self.env.a);
+        self.issues = .empty;
+        for (tree.nodes.items[0..old_count], mappings) |*node, *mapping| {
+            mapping.* = node.data.amp_node;
+            node.data.amp_node = null;
+        }
+        errdefer {
+            self.amp_tree.deinit();
+            self.analysis_arena.deinit();
+            self.amp_tree = old_amp;
+            self.analysis_arena = old_arena;
+            self.issues = old_issues;
+            for (tree.nodes.items[0..old_count], mappings) |*node, mapping|
+                node.data.amp_node = mapping;
+        }
+        try self.analyze(&s);
+        old_amp.deinit();
+        var retired_arena = old_arena;
+        retired_arena.deinit();
+        return true;
     }
 
     pub fn findFile(self: *Self, name: []const u8) ?mero.Tree.Entry {
@@ -439,7 +544,7 @@ pub const Forest = struct {
             }
         }{
             .env = self.env,
-            .aa = self.aral.allocator(),
+            .aa = self.analysis_arena.allocator(),
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
             .issues = &self.issues,
@@ -859,7 +964,7 @@ pub const Forest = struct {
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
             .issues = &self.issues,
-            .arena = self.aral.allocator(),
+            .arena = self.analysis_arena.allocator(),
         };
         defer cb.deinit();
         try self.mero_tree.dfsAll(&cb);

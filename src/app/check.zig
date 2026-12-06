@@ -61,8 +61,21 @@ pub fn call(self: *Self, what: [][]const u8, details: u8) !void {
     }
 }
 
-pub fn show(self: *Self) !void {
-    var root = rubr.naft.Node.root(self.env.stdout);
+pub fn writeReport(self: *Self, filename: []const u8, format: cfg.cli.ReportFormat) !void {
+    const file = try std.Io.Dir.cwd().createFile(self.env.io, filename, .{});
+    defer file.close(self.env.io);
+    var buffer: [4096]u8 = undefined;
+    var writer = file.writer(self.env.io, &buffer);
+    const out = &writer.interface;
+    switch (format) {
+        .naft => try self.show(out),
+        .md, .html => try @import("../amp/report.zig").write(&self.forest.amp_tree, out, format),
+    }
+    try out.flush();
+}
+
+pub fn show(self: *Self, out: *std.Io.Writer) !void {
+    var root = rubr.naft.Node.root(out);
     defer root.deinit();
     const mero_nodes = self.forest.mero_tree.nodes.items;
     const amp_nodes = self.forest.amp_tree.tree.nodes.items;

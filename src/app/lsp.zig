@@ -74,8 +74,16 @@ pub const Lsp = struct {
             if (request.id == null) {
                 if (request.is("exit")) {
                     do_continue = false;
-                } else if (request.is("textDocument/didSave") or request.is("workspace/didChangeWatchedFiles")) {
-                    self.forest_pp.requestReload();
+                } else if (request.is("textDocument/didSave")) {
+                    if (request.params) |params| {
+                        if (params.textDocument) |document| {
+                            var buffer: [std.fs.max_path_bytes]u8 = undefined;
+                            const path = uriToPath_(document.uri, &buffer, self.env.a, self.env.io) catch null;
+                            self.forest_pp.requestReload(path);
+                        }
+                    }
+                } else if (request.is("workspace/didChangeWatchedFiles")) {
+                    self.forest_pp.requestReload(null);
                 } else if (request.is("initialized")) {
                     connection.enableDiagnostics(true);
                     self.forest_pp.enableDiagnostics();
@@ -126,7 +134,7 @@ pub const Lsp = struct {
                 const params = request.params orelse return error.ExpectedParams;
                 const command = params.command orelse return error.ExpectedCommand;
                 if (std.mem.eql(u8, command, "reload"))
-                    self.forest_pp.requestReload();
+                    self.forest_pp.requestReload(null);
                 try connection.send(null);
             } else {
                 const snapshot = self.forest_pp.acquire() orelse {
@@ -648,6 +656,8 @@ const ForestPP = struct {
     diagnostics_pending: bool = false,
     requested: u64 = 1,
     completed: u64 = 0,
+    pending_file: ?[]const u8 = null,
+    pending_full_reload: bool = false,
     current: ?*Snapshot = null,
 
     fn init(self: *Self) !void {
@@ -656,6 +666,7 @@ const ForestPP = struct {
     }
 
     fn deinit(self: *Self) void {
+        if (self.pending_file) |path| self.env.a.free(path);
         if (self.current) |snapshot|
             self.destroySnapshot(snapshot);
     }
@@ -684,10 +695,23 @@ const ForestPP = struct {
         self.changed.broadcast(io);
     }
 
-    fn requestReload(self: *Self) void {
+    fn requestReload(self: *Self, path: ?[]const u8) void {
         const io = self.env.io;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
+        if (path) |filename| {
+            if (!self.pending_full_reload) {
+                if (self.pending_file) |pending| {
+                    if (!std.mem.eql(u8, pending, filename))
+                        self.pending_full_reload = true;
+                } else {
+                    self.pending_file = self.env.a.dupe(u8, filename) catch null;
+                    self.pending_full_reload = self.pending_file == null;
+                }
+            }
+        } else {
+            self.pending_full_reload = true;
+        }
         self.requested += 1;
         self.changed.broadcast(io);
     }
@@ -709,11 +733,33 @@ const ForestPP = struct {
         self.env.a.destroy(snapshot);
     }
 
-    fn reload(self: *Self, force: bool) !?*Snapshot {
+    fn reload(self: *Self, force: bool, path: ?[]const u8) !?*Snapshot {
         const config_changed = try self.config_loader.loadFromFile(self.config_path.path(), .Config);
         if (!force and !config_changed)
             return null;
 
+        if (!config_changed) {
+            if (path) |filename| {
+                const io = self.env.io;
+                self.mutex.lockUncancelable(io);
+                defer self.mutex.unlock(io);
+                if (self.current) |snapshot| {
+                    const start = std.Io.Clock.awake.now(io);
+                    const updated = snapshot.forest.reloadFile(&snapshot.config, filename) catch |err| update: {
+                        std.log.warn("Could not refresh '{s}' in place: {}", .{ filename, err });
+                        break :update false;
+                    };
+                    if (updated) {
+                        const elapsed = start.durationTo(std.Io.Clock.awake.now(io));
+                        std.log.info("Refreshed '{s}' in place in {d} ms", .{ filename, elapsed.toMilliseconds() });
+                        self.diagnostics_pending = true;
+                        return null;
+                    }
+                }
+            }
+        }
+
+        const start = std.Io.Clock.awake.now(self.env.io);
         const config = self.config_loader.config orelse return error.CouldNotLoadConfig;
         const snapshot = try self.env.a.create(Snapshot);
         errdefer self.env.a.destroy(snapshot);
@@ -721,6 +767,8 @@ const ForestPP = struct {
         try snapshot.forest.init();
         errdefer snapshot.forest.deinit();
         try snapshot.forest.load(&snapshot.config);
+        const elapsed = start.durationTo(std.Io.Clock.awake.now(self.env.io));
+        std.log.info("Reloaded LSP forest in {d} ms", .{elapsed.toMilliseconds()});
         return snapshot;
     }
 
@@ -756,12 +804,18 @@ const ForestPP = struct {
             }
             const generation = self.requested;
             const requested = generation != self.completed;
+            const pending_file = self.pending_file;
+            const full_reload = self.pending_full_reload;
+            self.pending_file = null;
+            self.pending_full_reload = false;
             self.mutex.unlock(io);
+            defer if (pending_file) |path| self.env.a.free(path);
 
             const now = std.Io.Clock.awake.now(io);
             next_check = now.addDuration(poll_interval);
             const periodic = now.nanoseconds >= next_refresh.nanoseconds;
-            const candidate = self.reload(requested or periodic or last_error != null) catch |err| update: {
+            const path = if (full_reload or periodic or last_error != null) null else pending_file;
+            const candidate = self.reload(requested or periodic or last_error != null, path) catch |err| update: {
                 if (last_error == null or last_error.? != @as(anyerror, err))
                     std.log.err("Could not reload LSP forest: {}", .{err});
                 last_error = err;
