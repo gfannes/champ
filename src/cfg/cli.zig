@@ -10,14 +10,13 @@ const Error = error{
     ModeDoesNotSupportExtra,
     ExpectedNumber,
     ExpectedOrder,
-    OpenRequiresOrder,
+    OpenRequiresPlanOrSearch,
 };
 
 pub const Mode = enum {
     Search,
     Lsp,
     Plan,
-    Order,
     Check,
     Perf,
     Export,
@@ -118,8 +117,6 @@ pub const Args = struct {
                     self.mode = .Export;
                 } else if (arg.is("pl", "plan")) {
                     self.mode = .Plan;
-                } else if (arg.is("order", "--order")) {
-                    self.mode = .Order;
                 } else if (arg.is("ch", "check")) {
                     self.mode = .Check;
                 } else if (arg.is("perf", "perf")) {
@@ -134,8 +131,8 @@ pub const Args = struct {
                 }
             }
         }
-        if (self.open and self.mode != .Order)
-            return error.OpenRequiresOrder;
+        if (self.open and self.mode != .Plan and self.mode != .Search)
+            return error.OpenRequiresPlanOrSearch;
     }
 
     pub fn configPath(self: Self) !rubr.fs.Path {
@@ -170,10 +167,10 @@ pub const Args = struct {
             "    -s  --scan           Scan\n" ++
             "    -P  --parse          Parse\n" ++
             "    -O  --max-order      Maximum order to show\n" ++
-            "    -o  --open           Open files from order in Helix\n" ++
+            "    -o  --open           Open matching plan or search files in Helix\n" ++
             "    -n  --number COUNT   Limit the number of files opened\n" ++
             "        --output DIR     Output directory for export\n" ++
-            "    -r  --reverse        Reverse\n" ++
+            "    -r  --reverse        Show highest-priority results first\n" ++
             "    -a  --all        Show all\n" ++
             "    -d  --details        Details, more than one can be specified\n" ++
             "  Commands:\n" ++
@@ -181,24 +178,17 @@ pub const Args = struct {
             "    se/search            Search\n" ++
             "    ex/export            Export\n" ++
             "    pl/plan              Plan\n" ++
-            "    order/--order        List explicitly declared orders\n" ++
             "    ch/check             Check [mero|amp|defs]\n" ++
             "    perf                 Performance tests\n" ++
             "    wbs                  Work breakdown structure\n" ++
             "    test                 Test\n" ++
             "  Query:\n" ++
-            "    .: Chores with any status\n" ++
-            "    ,: Chores status [ ] TODO\n" ++
-            "    *: Chores status [*] GO\n" ++
-            "    /: Chores status [/] WIP\n" ++
-            "    @: Chores status [x] DONE\n" ++
-            "    ?: Chores status [?] QUESTION\n" ++
-            "    ;: Chores status [i] INFO\n" ++
-            "    !: Chores status [!] BLOCKED\n" ++
-            "    <: Chores status [<] HANDLED\n" ++
-            "    >: Chores status [>] PLANNED\n" ++
-            "    ~: Chores status [~] ASSIGNED\n" ++
-            "    -: Chores status [-] CANCELED\n" ++
+            "    Default statuses    Todo, WIP, Go, Question, Blocked\n" ++
+            "    . * / ? ! > < -     Todo, Go, WIP, Question, Blocked, Forward, Planned, Canceled\n" ++
+            "    [x] [i] [@]         Done, Info, Assigned\n" ++
+            "    ~                   Nodes without a status\n" ++
+            "    [~][:]PATH          Path mask, optionally fuzzy (~) or absolute (:)\n" ++
+            "    #ORDER =WBS @WORKER $COST DATE\n" ++
             "Developed by Geert Fannes\n";
         return msg;
     }

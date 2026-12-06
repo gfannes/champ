@@ -30,32 +30,11 @@ pub const Error = error{
 pub const Forest = struct {
     const Self = @This();
 
-    pub const DirectOrder = struct {
-        mero_id: mero.Tree.Id,
-        filepath: []const u8,
-        row: usize,
-        tag: []const u8,
-        value: i32,
-    };
-
     env: Env,
     aral: std.heap.ArenaAllocator = undefined,
     valid: bool = false,
     mero_tree: mero.Tree = undefined,
     amp_tree: amp.Tree = undefined,
-    direct_orders: std.ArrayList(DirectOrder) = .empty,
-
-    pub fn directOrderLessThan(self: *const Self, lhs: DirectOrder, rhs: DirectOrder) bool {
-        if (lhs.value != rhs.value)
-            return lhs.value < rhs.value;
-        return amp.Date.order(self.directOrderDate(lhs), self.directOrderDate(rhs)) == .lt;
-    }
-
-    fn directOrderDate(self: *const Self, order: DirectOrder) ?amp.Date {
-        const source = self.mero_tree.cptr(order.mero_id);
-        const id = source.amp_node orelse return null;
-        return self.amp_tree.tree.cptr(id).date_min;
-    }
 
     pub fn init(self: *Self) !void {
         // &perf: Using a FBA works a bit faster.
@@ -393,7 +372,6 @@ pub const Forest = struct {
             env: Env,
             mero_tree: *mero.Tree,
             amp_tree: *amp.Tree,
-            direct_orders: *std.ArrayList(DirectOrder),
             arena: std.mem.Allocator,
 
             filepath: []const u8 = &.{},
@@ -424,6 +402,10 @@ pub const Forest = struct {
 
                 // Inherit all Info data except amp_node and autodef_stage
                 if (rubr.slc.lastPtr(my.info_path.items)) |last| {
+                    if (last.kind == .file and !n.type.isText(.Paragraph)) {
+                        // Only an opening paragraph can supply metadata for the file.
+                        try my.commitAutodef(last);
+                    }
                     var info: Info = last.*;
                     info.amp_node = null; // Do not inherit amp_node
                     last.autodef_stage = null; // Take ownership of autodef_stage and meta to ensure it will be added only once via commitAutodef()
@@ -546,7 +528,6 @@ pub const Forest = struct {
                         // Search n.line for a def AMP
                         var line: usize = n.content_rows.begin;
                         var cols: rubr.idx.Range = .{};
-                        var direct_order: ?DirectOrder = null;
 
                         var create_amp_node: bool = false;
                         for (text.terms.slice) |term| {
@@ -565,23 +546,7 @@ pub const Forest = struct {
 
                                 // &meta Parse both amp.Path and amp.Meta
                                 // Also check other terms: captials, checkbox, ...
-                                // Keep the previous order unless this term declares a new one.
-                                const previous_order = info.meta.order;
-                                info.meta.order = null;
-                                defer if (info.meta.order == null) {
-                                    info.meta.order = previous_order;
-                                };
                                 if (amp.parse(&strange, &info.meta)) |maybe_ap_| {
-                                    if (info.meta.order) |order| {
-                                        const tag = term.word[0 .. term.word.len - strange.content.len];
-                                        direct_order = .{
-                                            .mero_id = entry.id,
-                                            .filepath = n.filepath,
-                                            .row = line,
-                                            .tag = tag,
-                                            .value = order.value,
-                                        };
-                                    }
                                     var maybe_ap = maybe_ap_;
                                     if (maybe_ap) |*ap| {
                                         defer ap.deinit();
@@ -651,10 +616,6 @@ pub const Forest = struct {
                             const grove_id = my.grove_id orelse return error.ExpectedGroveId;
                             const pos = filex.Pos{ .row = n.content_rows.begin, .cols = n.content_cols };
                             info.amp_node = try my.amp_tree.addUnnamed(my.parentAmpNode(0), grove_id, entry.id, my.filepath, pos);
-                        }
-                        if (direct_order) |order| {
-                            if (info.amp_node != null)
-                                try my.direct_orders.append(my.arena, order);
                         }
                     },
                 }
@@ -770,7 +731,6 @@ pub const Forest = struct {
             .env = self.env,
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
-            .direct_orders = &self.direct_orders,
             .arena = self.aral.allocator(),
         };
         defer cb.deinit();

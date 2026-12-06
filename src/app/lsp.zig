@@ -3,12 +3,9 @@ const builtin = @import("builtin");
 
 const rubr = @import("../rubr.zig");
 const lsp = rubr.lsp;
-const strings = rubr.strings;
-const fuzz = rubr.fuzz;
 
 const cfg = @import("../cfg.zig");
 const mero = @import("../mero.zig");
-const amp = @import("../amp.zig");
 const qry = @import("../qry.zig");
 const Plan = @import("plan.zig");
 
@@ -193,7 +190,6 @@ pub const Lsp = struct {
 
                     var plan = Plan{
                         .env = self.env,
-                        .config = config,
                         .forest = forest,
                     };
                     defer plan.deinit();
@@ -216,7 +212,14 @@ pub const Lsp = struct {
                     else
                         &.{};
 
-                    try plan.call(std.math.maxInt(i32), query_input, false);
+                    plan.call(std.math.maxInt(i32), query_input) catch |err| switch (err) {
+                        error.InvalidQuery => {
+                            std.log.warn("Invalid plan query", .{});
+                            try server.send(@as([]const dto.Location, &.{}));
+                            continue;
+                        },
+                        else => return err,
+                    };
 
                     var locations = std.ArrayList(dto.Location).empty;
                     for (plan.segments.items) |segment| {
@@ -361,145 +364,48 @@ pub const Lsp = struct {
                     defer aa_.deinit();
                     const aa = aa_.allocator();
 
-                    var parts = std.mem.tokenizeScalar(u8, query, ' ');
-                    if (parts.next()) |first| {
-                        if (std.mem.startsWith(u8, first, "#")) {
-                            try server.send(try self.orderedSymbols(aa, forest, config, first[1..], parts));
-                            continue;
-                        }
-                    }
-
-                    var workspace_symbols = std.ArrayList(dto.WorkspaceSymbol).empty;
-
                     var q: qry.Query = .init(aa, try rubr.datex.Date.today(self.env.io));
                     defer q.deinit();
-
-                    try q.setup(query);
-
-                    var aa_loop_ = std.heap.ArenaAllocator.init(self.env.a);
-                    defer aa_loop_.deinit();
-                    const aa_loop = aa_loop_.allocator();
-
-                    var aps: std.ArrayList(amp.Path) = .empty;
-
-                    for (forest.amp_tree.tree.nodes.items, 0..) |entry, id| {
-                        const node = entry.data;
-                        if (!node.isKind(.Definition))
-                            // We only search in actual definitions
+                    q.setupText(query) catch |err| switch (err) {
+                        error.InvalidQuery => {
+                            std.log.warn("Invalid workspace symbol query", .{});
+                            try server.send(@as([]const dto.WorkspaceSymbol, &.{}));
                             continue;
-
-                        // _ = aa_loop_.reset(.retain_capacity);
-
-                        aps.clearRetainingCapacity();
-                        try aps.append(aa_loop, try forest.amp_tree.ampPath(aa_loop, id));
-                        for (node.ancestors.items[0..node.direct_ancestor_count]) |ancestor| {
-                            try aps.append(aa_loop, try forest.amp_tree.ampPath(aa_loop, ancestor));
-                        }
-
-                        try q.prepare(node.meta, config.default_worker, if (node.date_min) |date_min| date_min.date else null);
-                        for (aps.items) |*ap|
-                            try q.add(ap);
-
-                        if (q.distance()) |distance| {
-                            if (rubr.slc.first(node.locations.items)) |location| {
-                                const pos = location.pos orelse continue;
-                                const range = dto.Range{
-                                    .start = dto.Position{ .line = @intCast(pos.row), .character = @intCast(pos.cols.begin) },
-                                    .end = dto.Position{ .line = @intCast(pos.row), .character = @intCast(pos.cols.end) },
-                                };
-                                try workspace_symbols.append(aa, dto.WorkspaceSymbol{
-                                    .name = forest.mero_tree.cptr(location.mero_id).content,
-                                    .location = dto.Location{
-                                        .uri = try std.mem.concat(aa, u8, &[_][]const u8{ "file://", "/", location.path }),
-                                        .range = range,
-                                    },
-                                    .score = @floatCast(distance),
-                                });
-                            }
-                        }
-                    }
-
-                    const ByScore = struct {
-                        fn call(_: void, x: dto.WorkspaceSymbol, y: dto.WorkspaceSymbol) bool {
-                            const xx = x.score orelse unreachable;
-                            const yy = y.score orelse unreachable;
-                            return xx < yy;
-                        }
+                        },
+                        else => return err,
                     };
-                    std.sort.block(dto.WorkspaceSymbol, workspace_symbols.items, {}, ByScore.call);
 
-                    const size = @min(workspace_symbols.items.len, config.lsp.max_array_size);
-
-                    try server.send(workspace_symbols.items[0..size]);
+                    var matches = try q.collect(&forest.amp_tree, std.math.maxInt(i32));
+                    defer matches.deinit(aa);
+                    var symbols: std.ArrayList(dto.WorkspaceSymbol) = .empty;
+                    for (matches.items) |match| {
+                        if (symbols.items.len == config.lsp.max_array_size)
+                            break;
+                        const node = forest.amp_tree.tree.cptr(match.id);
+                        const location = node.locations.items[0];
+                        if (location.kind != .Definition)
+                            continue;
+                        const pos = location.pos orelse continue;
+                        const source = forest.mero_tree.cptr(location.mero_id);
+                        const uri_path: std.Uri.Component = .{ .raw = location.path };
+                        try symbols.append(aa, .{
+                            .name = source.content,
+                            .location = .{
+                                .uri = try std.fmt.allocPrint(aa, "file://{f}", .{std.fmt.alt(uri_path, .formatPath)}),
+                                .range = .{
+                                    .start = .{ .line = @intCast(pos.row), .character = @intCast(pos.cols.begin) },
+                                    .end = .{ .line = @intCast(pos.row), .character = @intCast(pos.cols.end) },
+                                },
+                            },
+                            .score = @floatCast(match.score),
+                        });
+                    }
+                    try server.send(symbols.items);
                 } else {
                     std.log.warn("Unhandled request '{s}'", .{request.method});
                 }
             }
         }
-    }
-
-    fn orderedSymbols(
-        self: *const Self,
-        a: std.mem.Allocator,
-        forest: *const mero.Forest,
-        config: *const cfg.file.Config,
-        minimum_text: []const u8,
-        query_parts: std.mem.TokenIterator(u8, .scalar),
-    ) ![]const lsp.dto.WorkspaceSymbol {
-        const minimum = if (minimum_text.len == 0)
-            std.math.minInt(i32)
-        else
-            std.fmt.parseInt(i32, minimum_text, 10) catch return &.{};
-
-        var q: qry.Query = .init(a, null);
-        defer q.deinit();
-        var parts = query_parts;
-        const has_filters = parts.peek() != null;
-        while (parts.next()) |part|
-            try q.setup(part);
-
-        var scratch = std.heap.ArenaAllocator.init(self.env.a);
-        defer scratch.deinit();
-
-        var matches: std.ArrayList(mero.Forest.DirectOrder) = .empty;
-        for (forest.direct_orders.items) |order| {
-            if (order.value < minimum)
-                continue;
-            const source = forest.mero_tree.cptr(order.mero_id);
-            const id = source.amp_node orelse continue;
-            const node = forest.amp_tree.tree.cptr(id);
-            if (has_filters) {
-                _ = scratch.reset(.retain_capacity);
-                const temporary = scratch.allocator();
-                try q.prepare(node.meta, config.default_worker, if (node.date_min) |date| date.date else null);
-                const path = try forest.amp_tree.ampPath(temporary, id);
-                try q.add(&path);
-                for (node.ancestors.items[0..node.direct_ancestor_count]) |ancestor| {
-                    const ancestor_path = try temporary.create(amp.Path);
-                    ancestor_path.* = try forest.amp_tree.ampPath(temporary, ancestor);
-                    try q.add(ancestor_path);
-                }
-                if (q.distance() == null)
-                    continue;
-            }
-            try matches.append(a, order);
-        }
-        std.sort.block(mero.Forest.DirectOrder, matches.items, forest, mero.Forest.directOrderLessThan);
-
-        const count = @min(matches.items.len, config.lsp.max_array_size);
-        const symbols = try a.alloc(lsp.dto.WorkspaceSymbol, count);
-        for (matches.items[0..count], symbols) |order, *symbol| {
-            const source = forest.mero_tree.cptr(order.mero_id);
-            const first_line = source.content[0 .. std.mem.findScalar(u8, source.content, '\n') orelse source.content.len];
-            const uri_path: std.Uri.Component = .{ .raw = order.filepath };
-            const uri = try std.fmt.allocPrint(a, "file://{f}", .{std.fmt.alt(uri_path, .formatPath)});
-            const position: lsp.dto.Position = .{ .line = @intCast(order.row), .character = 0 };
-            symbol.* = .{
-                .name = try std.fmt.allocPrint(a, "{s} {s}", .{ order.tag, first_line }),
-                .location = .{ .uri = uri, .range = .{ .start = position, .end = position } },
-            };
-        }
-        return symbols;
     }
 
     // Converts a URI with format 'file:///home/geertf/a%20b.md' into '/home/geertf/a b.md'

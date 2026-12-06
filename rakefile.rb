@@ -1,8 +1,8 @@
 require('fileutils')
 require('shellwords')
 
-DEFAULT_MODE = :fast
-RELEASE_OPTIONS = { safe: '--release=safe', fast: '--release=fast' }.freeze
+DEFAULT_MODE = :small
+RELEASE_OPTIONS = { safe: '--release=safe', fast: '--release=fast', small: '--release=small' }.freeze
 
 here_dir = File.dirname(__FILE__)
 

@@ -123,7 +123,7 @@ pub fn parse(strange: *rubr.strng.Strange, options: Options) ?Self {
     if (shift_back and shift_front)
         return null;
     if (shift_back or shift_front) {
-        var count = strange.popInt(u32) orelse return null;
+        var count: u47 = strange.popInt(u32) orelse return null;
         if (strange.popChar('d')) {
             // Days
         } else if (strange.popChar('w')) {
@@ -146,6 +146,8 @@ pub fn parse(strange: *rubr.strng.Strange, options: Options) ?Self {
             if (sep_minus and !is_fully_specified)
                 // Shifting a date into the past (preplanning) is only supported for fully-specified dates or dates that use '/' as separator
                 // Otherwise, there can be confusion wrt the interpretation of '-'
+                return null;
+            if (count > days)
                 return null;
             days -= count;
         }

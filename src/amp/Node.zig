@@ -49,6 +49,7 @@ def_count: usize = 0,
 ancestors: std.ArrayList(usize) = .empty,
 direct_ancestor_count: usize = 0,
 meta: ?Meta = null,
+self_worker_count: usize = 0,
 
 order_offset: i32 = 0,
 order_min: i32 = std.math.maxInt(i32),
@@ -78,7 +79,7 @@ pub fn isDone(self: Self) bool {
 }
 
 pub fn order(self: Self) i32 {
-    return self.order_offset + self.order_min;
+    return self.order_offset +| self.order_min;
 }
 
 // Checks the first location kind
@@ -163,6 +164,9 @@ pub fn updateMeta(self: *Self, meta: Meta) !void {
     } else {
         self.meta = try meta.copy(self.a);
     }
+
+    // updateMeta runs before inherited workers are appended by aggregate.
+    self.self_worker_count = self.meta.?.workers.items.len;
 
     if (meta.cost) |cost|
         self.my_cost += cost.value;

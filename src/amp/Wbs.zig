@@ -8,7 +8,6 @@ const Options = struct {};
 pub const Kind = enum(u3) { Task, Story, Epic, Area, Project, Program, Portfolio };
 
 kind: Kind,
-prio: ?i32 = null,
 
 pub fn lower(self: Self) []const u8 {
     switch (self.kind) {
@@ -53,11 +52,6 @@ pub fn parse(strange: *rubr.strng.Strange, options: Options) ?Self {
         return null;
     }
 
-    if (strange.popChar('=')) {
-        if (strange.popInt(i32)) |v|
-            res.?.prio = v;
-    }
-
     maybe_sp = null;
     return res;
 }
@@ -67,8 +61,6 @@ pub fn write(self: Self, parent: *rubr.naft.Node) void {
     defer node.deinit();
 
     node.attr("kind", self.kind);
-    if (self.prio) |prio|
-        node.attr("prio", prio);
 }
 pub fn format(self: Self, w: *std.Io.Writer) !void {
     rubr.naft.Node.write(self, w);

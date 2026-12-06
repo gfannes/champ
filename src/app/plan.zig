@@ -2,12 +2,10 @@ const std = @import("std");
 
 const rubr = @import("../rubr.zig");
 const Env = rubr.Env;
-const lsp = rubr.lsp;
-const strings = rubr.strings;
 
-const cfg = @import("../cfg.zig");
 const mero = @import("../mero.zig");
 const qry = @import("../qry.zig");
+const file_groups = @import("file_groups.zig");
 const amp = @import("../amp.zig");
 
 const Self = @This();
@@ -16,20 +14,15 @@ const Entry = struct {
     content: []const u8,
     date: ?amp.Date,
     order: i32,
+    active: bool,
     rows: rubr.idx.Range,
     cols: rubr.idx.Range,
 };
-const Segment = struct {
-    filepath: []const u8,
-    order: i32,
-    entries: []const Entry,
-};
 
 env: Env,
-config: *const cfg.file.Config,
 forest: *const mero.Forest,
 
-segments: std.ArrayList(Segment) = .empty,
+segments: std.ArrayList(file_groups.Group(Entry)) = .empty,
 all_entries: std.ArrayList(Entry) = .empty,
 
 pub fn deinit(self: *Self) void {
@@ -37,116 +30,35 @@ pub fn deinit(self: *Self) void {
     self.all_entries.deinit(self.env.a);
 }
 
-pub fn call(self: *Self, max_order: i32, query_inputs: []const []const u8, reverse: bool) !void {
+pub fn call(self: *Self, max_order: i32, query_inputs: []const []const u8) !void {
     var query: qry.Query = .init(self.env.a, try rubr.datex.Date.today(self.env.io));
     defer query.deinit();
 
     for (query_inputs) |query_input|
         try query.setup(query_input);
 
-    // Collect all amp.Nodes
-    for (self.forest.amp_tree.tree.nodes.items, 0..) |entry_, id| {
-        const node = entry_.data;
+    var matches = try query.collect(&self.forest.amp_tree, max_order);
+    defer matches.deinit(self.env.a);
 
-        // Check if this Node is part of the plan
-        {
-            const meta = node.meta orelse continue;
-
-            const status = meta.status orelse continue;
-            switch (status.kind) {
-                .Todo, .Wip, .Go, .Blocked, .Question => {},
-                else => continue,
-            }
-
-            if (node.order() > max_order)
-                continue;
-
-            var aps: std.ArrayList(amp.Path) = .empty;
-            defer {
-                for (aps.items) |*ap|
-                    ap.deinit();
-                aps.deinit(self.env.a);
-            }
-
-            try aps.append(self.env.a, try self.forest.amp_tree.ampPath(self.env.a, id));
-            for (node.ancestors.items) |ancestor|
-                try aps.append(self.env.a, try self.forest.amp_tree.ampPath(self.env.a, ancestor));
-
-            try query.prepare(meta, self.config.default_worker, if (node.date_min) |date_min| date_min.date else null);
-            for (aps.items) |*ap|
-                try query.add(ap);
-
-            // Check correspondence with provided query
-            const distance = query.distance() orelse continue;
-            std.log.debug("distance {}", .{distance});
-            if (distance > 1.0)
-                continue;
-        }
-
-        var filepath: []const u8 = &.{};
-        var content: []const u8 = &.{};
-        var rows: rubr.idx.Range = .{};
-        var cols: rubr.idx.Range = .{};
-        const date: ?amp.Date = node.date_min orelse null;
-
-        if (rubr.slc.first(node.locations.items)) |location| {
-            filepath = location.path;
-
-            const mero_node = self.forest.mero_tree.cptr(location.mero_id);
-            content = mero_node.content;
-            rows = mero_node.content_rows;
-            cols = mero_node.content_cols;
-        }
-
-        const entry = Entry{
-            .filepath = filepath,
-            .content = content,
-            .date = date,
-            .order = node.order(),
-            .rows = rows,
-            .cols = cols,
-        };
-
-        try self.all_entries.append(
-            self.env.a,
-            entry,
-        );
+    for (matches.items) |match| {
+        const node = self.forest.amp_tree.tree.cptr(match.id);
+        const location = node.locations.items[0];
+        const source = self.forest.mero_tree.cptr(location.mero_id);
+        try self.all_entries.append(self.env.a, .{
+            .filepath = location.path,
+            .content = source.content,
+            .date = match.date,
+            .order = match.order,
+            .active = match.active,
+            .rows = source.content_rows,
+            .cols = source.content_cols,
+        });
     }
 
-    // Sort according to:
-    // - Order, if any
-    // - Date: recent chores first
-    const Fn = struct {
-        pub fn call(ctx: @This(), a: Entry, b: Entry) bool {
-            _ = ctx;
-            return order(a, b) == .lt;
-        }
-        fn order(a: Entry, b: Entry) std.math.Order {
-            const ord = std.math.order(a.order, b.order);
-            if (ord != .eq)
-                return ord;
-            return amp.Date.order(a.date, b.date);
-        }
-    };
-    std.sort.block(Entry, self.all_entries.items, Fn{}, Fn.call);
-
-    for (self.all_entries.items, 0..) |entry, ix0| {
-        const prev_path = if (rubr.slc.last(self.segments.items)) |item| item.filepath else "";
-        const filepath_is_same_as_previous = std.mem.eql(u8, prev_path, entry.filepath);
-        if (!filepath_is_same_as_previous) {
-            try self.segments.append(self.env.a, Segment{ .filepath = entry.filepath, .order = entry.order, .entries = self.all_entries.items[ix0 .. ix0 + 1] });
-        } else {
-            if (rubr.slc.lastPtr(self.segments.items)) |ptr|
-                ptr.entries.len += 1;
-        }
-    }
-
-    // &todo: Handle this in show() with an iterator that can be configured at runtime between normal/reverse
-    if (reverse)
-        std.mem.reverse(Segment, self.segments.items);
+    self.segments = try file_groups.collect(Entry, self.env.a, self.all_entries.items);
 }
 
-fn style(order: i32) rubr.ansi.Style {
+fn style(order: i32, active: bool) rubr.ansi.Style {
     const colors: []const rubr.ansi.Style.Ground.Color = &.{ .Red, .Yellow, .Green, .Magenta, .Blue, .Cyan, .White };
 
     const color = if (order < 0)
@@ -160,23 +72,24 @@ fn style(order: i32) rubr.ansi.Style {
         break :block colors[ix];
     };
 
-    const bold = @rem(order, 10) == 0;
-
-    return rubr.ansi.Style{ .fg = .{ .color = color }, .bold = bold };
+    return rubr.ansi.Style{ .fg = .{ .color = color }, .bold = active };
 }
 
-pub fn show(self: Self, all: bool, details: bool) !void {
+pub fn show(self: Self, all: bool, details: bool, reverse: bool) !void {
     // &todo Use `all` to show all tasks
     _ = all;
     _ = details;
 
-    for (self.segments.items) |segment| {
+    const groups = self.segments.items;
+    for (0..groups.len) |i| {
+        const group = groups[if (reverse) groups.len - 1 - i else i];
         const filename_style = rubr.ansi.Style{ .fg = .{ .color = .White, .intense = true }, .underline = true };
         const reset_style = rubr.ansi.Style{ .reset = true };
-        try self.env.stdout.print("\n{f}{s}{f}\n", .{ filename_style, segment.filepath, reset_style });
+        try self.env.stdout.print("\n{f}{s}{f}\n", .{ filename_style, group.filepath, reset_style });
 
-        for (segment.entries) |entry| {
-            try self.env.stdout.print("  {f}{s}{f} (&#{}", .{ style(entry.order), entry.content, reset_style, entry.order });
+        for (0..group.entries.len) |j| {
+            const entry = group.entries[if (reverse) group.entries.len - 1 - j else j];
+            try self.env.stdout.print("  {f}{s}{f} (&#{}", .{ style(entry.order, entry.active), entry.content, reset_style, entry.order });
             if (entry.date) |date|
                 try self.env.stdout.print(" {f}", .{date});
             try self.env.stdout.print(")\n", .{});

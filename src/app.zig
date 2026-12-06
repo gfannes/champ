@@ -127,13 +127,14 @@ pub const App = struct {
 
                     var obj = Search{
                         .env = self.env,
-                        .config = &self.config,
                         .forest = forest,
                     };
                     defer obj.deinit();
 
-                    try obj.call(self.cli_args.extra.items, !self.cli_args.reverse);
-                    try obj.show(self.cli_args.details > 0);
+                    try obj.call(self.cli_args.extra.items);
+                    try obj.show(self.cli_args.details > 0, !self.cli_args.reverse);
+                    if (self.cli_args.open)
+                        try self.openFiles(obj.all_entries.items);
                 },
                 cfg.cli.Mode.Export => {
                     const forest = try self.loadForest();
@@ -153,24 +154,14 @@ pub const App = struct {
 
                     var obj = Plan{
                         .env = self.env,
-                        .config = &self.config,
                         .forest = forest,
                     };
                     defer obj.deinit();
 
-                    try obj.call(self.cli_args.max_order, self.cli_args.extra.items, !self.cli_args.reverse);
-                    try obj.show(self.cli_args.all, self.cli_args.details > 0);
-                },
-                cfg.cli.Mode.Order => {
-                    const forest = try self.loadForest();
-                    const orders = forest.direct_orders.items;
-                    std.sort.block(mero.Forest.DirectOrder, orders, @as(*const mero.Forest, forest), mero.Forest.directOrderLessThan);
-                    var entries = std.mem.reverseIterator(orders);
-                    while (entries.next()) |order| {
-                        try self.env.stdout.print("{s}:{}: {s}\n", .{ order.filepath, order.row + 1, order.tag });
-                    }
+                    try obj.call(self.cli_args.max_order, self.cli_args.extra.items);
+                    try obj.show(self.cli_args.all, self.cli_args.details > 0, !self.cli_args.reverse);
                     if (self.cli_args.open)
-                        try self.openOrderFiles(orders);
+                        try self.openFiles(obj.all_entries.items);
                 },
                 cfg.cli.Mode.Check => {
                     const forest = try self.loadForest();
@@ -217,7 +208,7 @@ pub const App = struct {
         } else return Error.ModeNotSet;
     }
 
-    fn openOrderFiles(self: *Self, orders: []const mero.Forest.DirectOrder) !void {
+    fn openFiles(self: *Self, entries: anytype) !void {
         var arena = std.heap.ArenaAllocator.init(self.env.a);
         defer arena.deinit();
         const a = arena.allocator();
@@ -226,18 +217,20 @@ pub const App = struct {
         var args: std.ArrayList([]const u8) = .empty;
         try args.append(a, "hx");
 
-        const limit = self.cli_args.number orelse orders.len;
-        for (orders) |order| {
+        const limit = self.cli_args.number orelse entries.len;
+        for (0..entries.len) |i| {
             if (seen.count() == limit)
                 break;
-            const canonical = std.Io.Dir.realPathFileAbsoluteAlloc(self.env.io, order.filepath, a) catch |err| switch (err) {
+            const index = if (self.cli_args.reverse) entries.len - 1 - i else i;
+            const result = entries[index];
+            const canonical = std.Io.Dir.realPathFileAbsoluteAlloc(self.env.io, result.filepath, a) catch |err| switch (err) {
                 error.OutOfMemory, error.Canceled => return err,
-                else => order.filepath,
+                else => result.filepath,
             };
             const entry = try seen.getOrPut(a, canonical);
             if (entry.found_existing)
                 continue;
-            try args.append(a, try std.fmt.allocPrint(a, "{s}:{}", .{ order.filepath, order.row + 1 }));
+            try args.append(a, try std.fmt.allocPrint(a, "{s}:{}", .{ result.filepath, result.rows.begin + 1 }));
         }
         if (args.items.len == 1)
             return;

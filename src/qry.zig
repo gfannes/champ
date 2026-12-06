@@ -1,255 +1,286 @@
 const std = @import("std");
 
 const rubr = @import("rubr.zig");
-
 const amp = @import("amp.zig");
 
 pub const Query = struct {
     const Self = @This();
-    const Parts = std.ArrayList([]const u8);
+    const Statuses = std.EnumSet(amp.Status.Kind);
+    const default_statuses: Statuses = .init(.{
+        .Todo = true,
+        .Wip = true,
+        .Go = true,
+        .Question = true,
+        .Blocked = true,
+    });
+    const Filter = union(enum) {
+        path: Mask,
+        order: ?i32,
+        wbs: ?amp.Wbs,
+        worker: []const u8,
+        cost: ?u32,
+    };
+    const Mask = struct {
+        components: []const u8,
+        absolute: bool,
+        fuzzy: bool,
 
-    // Keeps track of amp.Node status kinds that must be included in the query
-    pub const Include = struct {
-        const My = @This();
-        done: bool = false,
-        todo: bool = false,
-        go: bool = false,
-        wip: bool = false,
-        canceled: bool = false,
-        question: bool = false,
-        info: bool = false,
-        blocked: bool = false,
-        forward: bool = false,
-
-        fn setAllFlagsTo(my: *My, val: bool) void {
-            inline for (@typeInfo(My).@"struct".field_names) |field_name|
-                @field(my, field_name) = val;
-        }
-        fn allFlagsAre(my: My, val: bool) bool {
-            inline for (@typeInfo(My).@"struct".field_names) |field_name| {
-                const my_val = @field(my, field_name);
-                if (my_val != val)
-                    return false;
+        fn distance(self: Mask, path: amp.Path) ?f64 {
+            var score: f64 = 0;
+            var index: usize = 0;
+            var parts = std.mem.splitScalar(u8, self.components, ':');
+            while (parts.next()) |part| {
+                while (index < path.parts.items.len) {
+                    const component = path.parts.items[index].content;
+                    index += 1;
+                    if (self.fuzzy) {
+                        var skipped: usize = 0;
+                        const dist = rubr.fuzz.distance(part, component, &skipped);
+                        if (skipped == 0) {
+                            score += dist;
+                            break;
+                        }
+                    } else if (std.mem.eql(u8, part, component)) {
+                        break;
+                    }
+                    if (self.absolute)
+                        return null;
+                } else return null;
             }
-            return true;
+            return score;
+        }
+    };
+
+    pub const Match = struct {
+        id: usize,
+        tier: u2,
+        active: bool,
+        order: i32,
+        date: ?amp.Date,
+        score: f64,
+
+        fn lessThan(_: void, a: Match, b: Match) bool {
+            if (a.tier != b.tier)
+                return a.tier < b.tier;
+            if (a.order != b.order)
+                return a.order < b.order;
+            const date_order = amp.Date.order(a.date, b.date);
+            if (date_order != .eq)
+                return date_order == .lt;
+            return a.score < b.score;
         }
     };
 
     a: std.mem.Allocator,
-    meta: amp.Meta,
-    today: ?rubr.datex.Date,
+    today: rubr.datex.Date,
+    cutoff: ?rubr.datex.Date = null,
+    filters: std.ArrayList(Filter) = .empty,
+    statuses: Statuses = .{},
+    statusless: bool = false,
 
-    include: Include = .{},
-    only_status: bool = false,
-    wbs: ?amp.Wbs = null,
-    worker: ?[]const u8 = null,
-    default_worker: ?[]const u8 = null,
-    date_min: ?rubr.datex.Date = null,
-    parts: Parts = .empty,
-    amp_paths: std.ArrayList(*const amp.Path) = .empty,
-
-    do_log: bool = false,
-
-    pub fn init(a: std.mem.Allocator, today: ?rubr.datex.Date) Self {
-        return .{ .a = a, .meta = .init(a), .today = today };
+    pub fn init(a: std.mem.Allocator, today: rubr.datex.Date) Self {
+        return .{ .a = a, .today = today };
     }
 
     pub fn deinit(self: *Self) void {
-        for (self.parts.items) |part|
-            self.a.free(part);
-        self.parts.deinit(self.a);
-        self.amp_paths.deinit(self.a);
-        self.meta.deinit();
+        self.filters.deinit(self.a);
     }
 
     pub fn setup(self: *Self, part: []const u8) !void {
-        std.log.debug("part '{s}'", .{part});
-        var strange = rubr.strng.Strange{ .content = part };
-
-        while (!strange.empty()) {
-            if (strange.popChar('.')) {
-                self.include.setAllFlagsTo(true);
-                self.only_status = true;
-            } else if (strange.popStr("[ ]") or strange.popChar(' ') or strange.popChar(',')) {
-                self.include.todo = true;
-                self.only_status = true;
-            } else if (strange.popStr("[x]")) {
-                self.include.done = true;
-                self.only_status = true;
-            } else if (strange.popStr("[/]") or strange.popChar('/')) {
-                self.include.wip = true;
-                self.only_status = true;
-            } else if (strange.popStr("[*]") or strange.popChar('*')) {
-                self.include.go = true;
-                self.only_status = true;
-            } else if (strange.popStr("[-]") or strange.popChar('-')) {
-                self.include.canceled = true;
-                self.only_status = true;
-            } else if (strange.popStr("[i]")) {
-                self.include.info = true;
-                self.only_status = true;
-            } else if (strange.popStr("[!]") or strange.popChar('!')) {
-                self.include.blocked = true;
-                self.only_status = true;
-            } else if (strange.popStr("[?]") or strange.popChar('?')) {
-                self.include.question = true;
-                self.only_status = true;
-            } else if (strange.popStr("[>]") or strange.popChar('>')) {
-                self.include.forward = true;
-                self.only_status = true;
-            } else if (strange.popChar('@')) {
-                // Worker '' represents 'all workers'
-                self.worker = strange.popAll() orelse "";
-            } else if (strange.popChar('=')) {
-                if (amp.Wbs.parse(&strange, .{})) |wbs| {
-                    self.wbs = wbs;
-                }
-            } else if (amp.Date.parse(&strange, .{})) |date| {
-                self.today = date.date;
-            }
-
-            while (!strange.empty()) {
-                const str: []const u8 = if (strange.popTo(' ')) |str|
-                    str
-                else if (strange.popTo(':')) |str|
-                    str
-                else if (strange.popAll()) |str|
-                    str
-                else
-                    &.{};
-                if (str.len > 0)
-                    try self.parts.append(self.a, try self.a.dupe(u8, str));
-            }
+        if (part.len == 0)
+            return;
+        if (std.mem.eql(u8, part, "~")) {
+            self.statusless = true;
+            return;
         }
-    }
-
-    // Call this to reset this Query instance to start the computation of a match with a new Meta
-    pub fn prepare(self: *Self, maybe_meta: ?amp.Meta, default_worker: ?[]const u8, date_min: ?rubr.datex.Date) !void {
-        // If the user did not filter the status kinds, we will report everything except DONE items
-        if (self.include.allFlagsAre(false)) {
-            self.include.setAllFlagsTo(true);
-            self.include.done = false;
-        }
-
-        try self.amp_paths.resize(self.a, 0);
-
-        self.meta.deinit();
-        self.meta = if (maybe_meta) |meta| try meta.copy(self.a) else amp.Meta.init(self.a);
-
-        self.default_worker = default_worker;
-        self.date_min = date_min;
-    }
-
-    // Add all relevant amp.Paths that you want to consider for matching
-    pub fn add(self: *Self, path: *const amp.Path) !void {
-        try self.amp_paths.append(self.a, path);
-    }
-
-    // Compute the match itself
-    pub fn distance(self: Self) ?f64 {
-        if (self.date_min) |date_min_|
-            if (self.today) |today_|
-                if (date_min_.epoch_day.day > today_.epoch_day.day)
-                    return null;
-
-        if (self.wbs) |wbs| {
-            const act_wbs = self.meta.wbs orelse return null;
-            if (act_wbs.compare(wbs) == .lt)
-                return null;
-        }
-
-        var status_is_match: ?bool = null;
-        if (self.meta.status) |status| {
-            if (status.kind == .Done and self.include.done)
-                status_is_match = true;
-            if (status.kind == .Todo and self.include.todo)
-                status_is_match = true;
-            if (status.kind == .Wip and self.include.wip)
-                status_is_match = true;
-            if (status.kind == .Go and self.include.go)
-                status_is_match = true;
-            if (status.kind == .Info and self.include.info)
-                status_is_match = true;
-            if (status.kind == .Blocked and self.include.blocked)
-                status_is_match = true;
-            if (status.kind == .Question and self.include.question)
-                status_is_match = true;
-            if (status.kind == .Forward and self.include.forward)
-                status_is_match = true;
-            if (status.kind == .Canceled and self.include.canceled)
-                status_is_match = true;
-        }
-
-        if (self.do_log)
-            std.log.debug("{} {?} worker {?s}", .{ self.only_status, status_is_match, self.worker });
-        if (self.only_status and status_is_match == null)
-            return null;
-
-        var worker_matches: bool = false;
-        if (self.worker) |worker| {
-            if (worker.len == 0) {
-                // Any worker is OK
-                worker_matches = true;
+        if (part[0] == '[' or std.mem.indexOfScalar(u8, ".*/?!><-", part[0]) != null) {
+            if (part[0] == '[') {
+                if (part.len != 3 or part[2] != ']')
+                    return error.InvalidQuery;
+                self.statuses.insert(statusSymbol(part[1]) orelse return error.InvalidQuery);
             } else {
-                // We are looking for Metas assigned to 'worker'
-                if (rubr.slc.isEmpty(self.meta.workers.items)) {
-                    // No explicit assignment: this Meta belongs to 'default_worker'
-                    if (self.default_worker) |default_worker| {
-                        if (std.mem.eql(u8, default_worker, worker))
-                            worker_matches = true;
-                    }
-                } else {
-                    // Explicit assigment: check for a match
-                    for (self.meta.workers.items) |w| {
-                        if (std.mem.eql(u8, w.name, worker))
-                            worker_matches = true;
-                    }
+                for (part) |symbol| {
+                    if (std.mem.indexOfScalar(u8, ".*/?!><-", symbol) == null)
+                        return error.InvalidQuery;
+                    self.statuses.insert(statusSymbol(symbol) orelse unreachable);
                 }
             }
-        } else {
-            // By default, we look for all Metas assigned to the 'default_worker', if set
-            if (self.default_worker) |default_worker| {
-                // There is a 'default_worker', look for Metas assigned to this
-                if (rubr.slc.isEmpty(self.meta.workers.items)) {
-                    worker_matches = true;
-                } else {
-                    for (self.meta.workers.items) |w| {
-                        if (std.mem.eql(u8, w.name, default_worker))
-                            worker_matches = true;
-                    }
-                }
-            } else {
-                // No 'default_worker': unassigned Metas are OK
-                worker_matches = rubr.slc.isEmpty(self.meta.workers.items);
-            }
-        }
-        if (!worker_matches)
-            return null;
-
-        var sum_distance: f64 = 0;
-        if (self.do_log)
-            std.log.debug("Matching {} parts", .{self.parts.items.len});
-        for (self.parts.items) |q_part| {
-            if (self.do_log)
-                std.log.debug(" matching '{s}'", .{q_part});
-            var maybe_min_distance: ?f64 = null;
-            for (self.amp_paths.items) |ap| {
-                if (self.do_log)
-                    std.log.debug("  against '{f}'", .{ap.*});
-                for (ap.parts.items) |ap_part| {
-                    var skip_count: usize = undefined;
-                    const dist = rubr.fuzz.distance(q_part, ap_part.content, &skip_count);
-                    if (self.do_log)
-                        std.log.debug("   '{s}' dist: {} skip_count: {}", .{ ap_part.content, dist, skip_count });
-                    if (skip_count > 0)
-                        continue;
-                    maybe_min_distance = @min(dist, maybe_min_distance orelse dist);
-                }
-            }
-
-            sum_distance += maybe_min_distance orelse return null;
+            return;
         }
 
-        return sum_distance;
+        const value = part[1..];
+        const filter: Filter = switch (part[0]) {
+            '#' => .{ .order = if (value.len == 0) null else std.fmt.parseInt(i32, value, 10) catch return error.InvalidQuery },
+            '$' => .{ .cost = if (value.len == 0) null else std.fmt.parseInt(u32, value, 10) catch return error.InvalidQuery },
+            '@' => .{ .worker = value },
+            '=' => .{ .wbs = if (value.len == 0) null else try parseWbs(value) },
+            else => blk: {
+                var input: rubr.strng.Strange = .{ .content = part };
+                if (amp.Date.parse(&input, .{})) |date| {
+                    if (self.cutoff == null or date.date.epoch_day.day < self.cutoff.?.epoch_day.day)
+                        self.cutoff = date.date;
+                    return;
+                }
+                const fuzzy = input.popChar('~');
+                const absolute = input.popChar(':');
+                const components = input.str();
+                var parts = std.mem.splitScalar(u8, components, ':');
+                while (parts.next()) |component| {
+                    if (component.len == 0)
+                        return error.InvalidQuery;
+                }
+                break :blk .{ .path = .{ .components = components, .absolute = absolute, .fuzzy = fuzzy } };
+            },
+        };
+        try self.filters.append(self.a, filter);
+    }
+
+    // LSP supplies a single query string, while the CLI supplies individual arguments.
+    pub fn setupText(self: *Self, text: []const u8) !void {
+        var rest = std.mem.trimStart(u8, text, &std.ascii.whitespace);
+        while (rest.len > 0) {
+            const end = if (std.mem.startsWith(u8, rest, "[ ]") and
+                (rest.len == 3 or std.ascii.isWhitespace(rest[3])))
+                @as(usize, 3)
+            else
+                std.mem.indexOfAny(u8, rest, &std.ascii.whitespace) orelse rest.len;
+            try self.setup(rest[0..end]);
+            rest = std.mem.trimStart(u8, rest[end..], &std.ascii.whitespace);
+        }
+    }
+
+    fn statusSymbol(symbol: u8) ?amp.Status.Kind {
+        return switch (symbol) {
+            '.', ' ' => .Todo,
+            '*' => .Go,
+            '/' => .Wip,
+            'x' => .Done,
+            '?' => .Question,
+            'i' => .Info,
+            '!' => .Blocked,
+            '>' => .Forward,
+            '<' => .Planned,
+            '-' => .Canceled,
+            '@' => .Assigned,
+            else => null,
+        };
+    }
+
+    fn parseWbs(value: []const u8) !amp.Wbs {
+        var input: rubr.strng.Strange = .{ .content = value };
+        const wbs = amp.Wbs.parse(&input, .{}) orelse return error.InvalidQuery;
+        if (!input.empty())
+            return error.InvalidQuery;
+        return wbs;
+    }
+
+    pub fn collect(self: Self, tree: *const amp.Tree, max_order: i32) !std.ArrayList(Match) {
+        var matches: std.ArrayList(Match) = .empty;
+        errdefer matches.deinit(self.a);
+        const statuses = if (self.statuses.count() == 0) default_statuses else self.statuses;
+
+        for (tree.tree.nodes.items, 0..) |entry, id| {
+            const node = entry.data;
+            if (node.locations.items.len == 0 or node.order() > max_order)
+                continue;
+            const status = if (node.meta) |meta| meta.status else null;
+            if (self.statusless) {
+                if (status != null or self.statuses.count() != 0)
+                    continue;
+            } else if (status) |present| {
+                if (!statuses.contains(present.kind))
+                    continue;
+            } else continue;
+
+            const cutoff = self.cutoff orelse self.today;
+            if (node.date_min) |date| {
+                if (date.date.epoch_day.day > cutoff.epoch_day.day)
+                    continue;
+            }
+
+            const score = (try self.distance(tree, id, node)) orelse continue;
+            const active = isActive(tree, node, status);
+            try matches.append(self.a, .{
+                .id = id,
+                .tier = priorityTier(status, active),
+                .active = active,
+                .order = node.order(),
+                .date = node.date_min,
+                .score = score,
+            });
+        }
+        std.sort.block(Match, matches.items, {}, Match.lessThan);
+        return matches;
+    }
+
+    fn distance(self: Self, tree: *const amp.Tree, id: usize, node: amp.Node) !?f64 {
+        const meta = node.meta orelse amp.Meta.init(self.a);
+        var path: ?amp.Path = null;
+        defer if (path) |*p| p.deinit();
+
+        var score: f64 = 0;
+        for (self.filters.items) |filter| {
+            switch (filter) {
+                .path => |mask| {
+                    if (path == null)
+                        path = try tree.ampPath(self.a, id);
+                    score += mask.distance(path.?) orelse return null;
+                },
+                .order => |minimum| {
+                    const order = meta.order orelse return null;
+                    if (minimum) |value| {
+                        if (order.value < value)
+                            return null;
+                    }
+                },
+                .wbs => |minimum| {
+                    const wbs = meta.wbs orelse return null;
+                    if (minimum) |value| {
+                        if (wbs.compare(value) == .lt)
+                            return null;
+                    }
+                },
+                .worker => |worker| {
+                    const workers = meta.workers.items[0..node.self_worker_count];
+                    if (workers.len == 0)
+                        return null;
+                    if (worker.len != 0) {
+                        for (workers) |assignment| {
+                            if (std.mem.eql(u8, assignment.name, worker))
+                                break;
+                        } else return null;
+                    }
+                },
+                .cost => |minimum| {
+                    _ = meta.cost orelse return null;
+                    if (minimum) |value| {
+                        if (node.my_cost < value)
+                            return null;
+                    }
+                },
+            }
+        }
+        return score;
+    }
+
+    fn isActive(tree: *const amp.Tree, node: amp.Node, status: ?amp.Status) bool {
+        if (status != null and status.?.kind == .Wip)
+            return true;
+        for (node.ancestors.items) |ancestor| {
+            const parent_meta = tree.tree.cptr(ancestor).meta orelse continue;
+            const parent_status = parent_meta.status orelse continue;
+            if (parent_status.kind == .Wip)
+                return true;
+        }
+        return false;
+    }
+
+    fn priorityTier(status: ?amp.Status, active: bool) u2 {
+        return switch ((status orelse return 2).kind) {
+            .Wip => 0,
+            .Question, .Blocked => if (active) 0 else 1,
+            .Todo, .Go => 1,
+            else => 2,
+        };
     }
 };

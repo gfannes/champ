@@ -2,137 +2,64 @@ const std = @import("std");
 
 const rubr = @import("../rubr.zig");
 const Env = rubr.Env;
-const lsp = rubr.lsp;
-const strings = rubr.strings;
 
-const cfg = @import("../cfg.zig");
 const mero = @import("../mero.zig");
 const qry = @import("../qry.zig");
-const amp = @import("../amp.zig");
+const file_groups = @import("file_groups.zig");
 
 const Self = @This();
 const Entry = struct {
     filepath: []const u8,
     content: []const u8,
-    amps: []const u8,
     score: f64,
     rows: rubr.idx.Range,
     cols: rubr.idx.Range,
 };
-const Segment = struct {
-    filepath: []const u8,
-    entries: []const Entry,
-};
-const Max = struct {
-    name: usize = 0,
-    filepath: usize = 0,
-    fn update(self: *@This(), name_len: usize, path_len: usize) void {
-        self.name = @max(self.name, name_len);
-        self.filepath = @max(self.filepath, path_len);
-    }
-    fn max(self: @This()) usize {
-        return @max(self.name, self.filepath);
-    }
-};
-
 env: Env,
-config: *const cfg.file.Config,
 forest: *const mero.Forest,
 
-segments: std.ArrayList(Segment) = .empty,
 all_entries: std.ArrayList(Entry) = .empty,
-max: Max = .{},
 
 pub fn deinit(self: *Self) void {
-    self.segments.deinit(self.env.a);
     self.all_entries.deinit(self.env.a);
 }
 
-pub fn call(self: *Self, query_inputs: [][]const u8, reverse: bool) !void {
+pub fn call(self: *Self, query_inputs: [][]const u8) !void {
     var query: qry.Query = .init(self.env.a, try rubr.datex.Date.today(self.env.io));
     defer query.deinit();
 
     for (query_inputs) |query_input|
         try query.setup(query_input);
 
-    for (self.forest.amp_tree.tree.nodes.items, 0..) |entry, id| {
-        const node = entry.data;
+    var matches = try query.collect(&self.forest.amp_tree, std.math.maxInt(i32));
+    defer matches.deinit(self.env.a);
 
-        var aps: std.ArrayList(amp.Path) = .empty;
-        defer {
-            for (aps.items) |*ap|
-                ap.deinit();
-            aps.deinit(self.env.a);
-        }
-
-        try aps.append(self.env.a, try self.forest.amp_tree.ampPath(self.env.a, id));
-        for (node.ancestors.items) |ancestor| {
-            try aps.append(self.env.a, try self.forest.amp_tree.ampPath(self.env.a, ancestor));
-        }
-
-        try query.prepare(node.meta, self.config.default_worker, if (node.date_min) |date_min| date_min.date else null);
-
-        for (aps.items) |*ap| {
-            // std.debug.print("{f} ", .{ap.*});
-            try query.add(ap);
-        }
-
-        if (query.distance()) |distance| {
-            // std.debug.print(" => {}\n", .{distance});
-            if (rubr.slc.first(node.locations.items)) |location| {
-                const mero_node = self.forest.mero_tree.cptr(location.mero_id);
-                try self.all_entries.append(
-                    self.env.a,
-                    .{
-                        .filepath = location.path,
-                        .content = mero_node.content,
-                        .amps = mero_node.content,
-                        .score = distance,
-                        .rows = mero_node.content_rows,
-                        .cols = mero_node.content_cols,
-                    },
-                );
-                self.max.update(mero_node.content.len, location.path.len);
-            }
-        } else {
-            // std.debug.print(" => NO DISTANCE\n", .{});
-        }
+    for (matches.items) |match| {
+        const node = self.forest.amp_tree.tree.cptr(match.id);
+        const location = node.locations.items[0];
+        const source = self.forest.mero_tree.cptr(location.mero_id);
+        try self.all_entries.append(self.env.a, .{
+            .filepath = location.path,
+            .content = source.content,
+            .score = match.score,
+            .rows = source.content_rows,
+            .cols = source.content_cols,
+        });
     }
-
-    // Small score is better
-    const Fn = struct {
-        fn call(_: void, a: Entry, b: Entry) bool {
-            return a.score < b.score;
-        }
-    };
-    std.sort.block(Entry, self.all_entries.items, {}, Fn.call);
-
-    for (self.all_entries.items, 0..) |entry, ix0| {
-        const prev_path = if (rubr.slc.last(self.segments.items)) |item| item.filepath else "";
-        if (!std.mem.eql(u8, prev_path, entry.filepath)) {
-            try self.segments.append(self.env.a, Segment{ .filepath = entry.filepath, .entries = self.all_entries.items[ix0 .. ix0 + 1] });
-        } else {
-            if (rubr.slc.lastPtr(self.segments.items)) |ptr|
-                ptr.entries.len += 1;
-        }
-    }
-
-    // &todo: Handle this in show() with an iterator that can be configured at runtime between normal/reverse
-    if (reverse)
-        std.mem.reverse(Segment, self.segments.items);
 }
 
-pub fn show(self: Self, details: bool) !void {
-    const blank = try self.env.a.alloc(u8, self.max.max());
-    defer self.env.a.free(blank);
-    for (blank) |*ch| ch.* = ' ';
+pub fn show(self: Self, details: bool, reverse: bool) !void {
+    var groups = try file_groups.collect(Entry, self.env.a, self.all_entries.items);
+    defer groups.deinit(self.env.a);
 
-    for (self.segments.items) |segment| {
-        try self.env.stdout.print("\n{s}\n", .{segment.filepath});
-        for (segment.entries) |entry| {
+    for (0..groups.items.len) |i| {
+        const group = groups.items[if (reverse) groups.items.len - 1 - i else i];
+        try self.env.stdout.print("\n{s}\n", .{group.filepath});
+        for (0..group.entries.len) |j| {
+            const entry = group.entries[if (reverse) group.entries.len - 1 - j else j];
             try self.env.stdout.print("  {s}", .{entry.content});
             if (details)
-                try self.env.stdout.print(" ({}, {s})", .{ entry.score, entry.amps });
+                try self.env.stdout.print(" ({}, {s})", .{ entry.score, entry.content });
             try self.env.stdout.print("\n", .{});
         }
     }

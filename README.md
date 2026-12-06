@@ -18,29 +18,21 @@ zig build test
 zig build run -- --help
 ```
 
-## List declared orders
+## Query AMP nodes
 
-Run `champ order` to list orders declared in the selected groves, from highest to lowest numeric value. Each result shows the filename, the one-based line number, and the original order tag, for example `tasks.md:12: &#+5`.
+Use `champ plan` or `champ search` with the [query language](doc/query.md). For example, `champ search 'project:task' '#10'` finds matching paths with a declared order of at least 10. Quote filters that contain shell metacharacters.
 
-Use `champ order --open` to open the matching files together in Helix. Champ opens each file once, at its first declaration in the LSP sort order. Use `champ order -o -n 5` to open only the first five distinct files. `--order` is also accepted as a spelling of the command.
+Terminal output shows results from lowest to highest priority. Adjacent results from the same file share a heading, and a file can appear under multiple headings. Use `--reverse` to show the highest-priority results first.
+
+Use `--open` with either command to open matching files in Helix. Champ opens each file once, at its first result in query order. For example, `champ plan --open --number 5 '#'` opens up to five distinct files with explicitly ordered nodes.
 
 Use `--output DIR` to set the export output directory.
 
 ## LSP workspace symbols
 
-With `champ lsp` configured as a language server in Helix, press `Space S` to open the workspace symbol picker. Select a result and press Enter to jump to its declaration.
+With `champ lsp` configured in Helix, press `Space S` to open the workspace symbol picker. Enter the same query parts separated by spaces. For example, `project #10` finds definitions whose path contains `project` and whose declared order is at least 10. Select a result and press Enter to jump to its declaration.
 
 Champ indexes files on disk. Saving in the editor or running the LSP `reload` command refreshes the index. Champ also refreshes it periodically to pick up changes made outside the editor.
-
-Start the query with an order filter. Separate any additional AMP query terms with spaces.
-
-| Query | Results |
-| --- | --- |
-| `#` | All nodes with an explicitly declared order |
-| `#10` | Nodes with an explicitly declared order of 10 or higher |
-| `#10 project` | The same order filter, narrowed by the AMP query term `project` |
-
-Results use the declared order value and sort from lowest to highest. At the same order, undated entries come first, followed by dates from oldest to newest.
 
 ## Syntax
 

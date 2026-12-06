@@ -2,19 +2,34 @@
 
 A query language is used to filter the amp.Nodes. A query consists of different parts, typically provided via CLI or LSP arguments. Each such part can either refer to the Path of an amp.Node, or its Metadata.
 
+Path and metadata filters must all match. Status selectors are alternatives when you supply more than one.
+
 ## Path
 
-- An a Path mask is provided: different elements separated with a `:`.
+- A Path mask contains elements separated by `:` and matches the node’s own path.
 - Matching can be absolute or relative
-	- An absolute Path mask starts with a `:`. Each element must match, starting from the root and there can be no missing elements.
+	- An absolute Path mask starts with a `:`. The elements must match consecutive components starting at the root. The node’s path can continue beyond the mask.
 	- A relative Path mask starts with a non-`:`. The first element can match somewhere in the middle of an amp.Path and subsequent elements can skip other elements of the amp.Path as well. Matching must be in-order though.
-- By default, each element of a Path mask must match 100%. Only when the Path mask starts with a `~` can the match be fuzzy (cfr. current implementation).
+- By default, each element of a Path mask must match 100%. Prefix the mask with `~` to allow fuzzy matching. For an absolute fuzzy mask, use `~:path`.
 
 ## Metadata
 
 ### Status
-- A query part that starts with any of `.*/?!><-` or `[<status symbol>]` filters on Status Metadata.
-	- `.` indicates Todo
+A query includes Todo, WIP, Go, Question, and Blocked nodes by default. Explicit status selectors replace that default. A standalone `~` selects nodes without status metadata.
+
+| Status | Selectors |
+| --- | --- |
+| Todo | `.`, `[ ]` |
+| Go | `*`, `[*]` |
+| WIP | `/`, `[/]` |
+| Question | `?`, `[?]` |
+| Blocked | `!`, `[!]` |
+| Forward | `>`, `[>]` |
+| Planned | `<`, `[<]` |
+| Canceled | `-`, `[-]` |
+| Done | `[x]` |
+| Info | `[i]` |
+| Assigned | `[@]` |
 ### Order
 - A query part that starts with a `#` filters on Order Metadata. 
 	- Without actual order, only amp.Nodes with a self.Order are retained
@@ -26,12 +41,19 @@ A query language is used to filter the amp.Nodes. A query consists of different 
 ### Worker
 - A query part that starts with a `@` filters on Worker Metadata.
 	- Without actual worker, only amp.Nodes with a self-Worker are retained
-	- When a worker is specified, only amp.Nodes with a self.Worker >= the order are retained
+	- When a worker is specified, only amp.Nodes that specify that worker are retained
 ### Date
 - A query part that has the Date format filters on Date Metadata.
-	- Only amp.Nodes upto that Date are retained
+	- Nodes dated on or before that date and undated nodes are retained
 	- By default, the today date is used
 ### Cost
 - A query part that starts with a `$` filters on Cost Metadata.
 	- Without actual cost, only amp.Nodes with a self-Cost are retained
 	- When a cost is specified, only amp.Nodes with a self.Cost >= the cost are retained
+
+
+## Result order
+
+WIP nodes and Questions or Blockers with a WIP ancestor come first. The ancestor search includes both path parents and transitive dependencies. Todo, Go, and other Questions or Blockers come next, followed by the remaining matches.
+
+Within each group, results sort by effective Order, lowest first. At equal Order, undated nodes come first, followed by dates from oldest to newest.
