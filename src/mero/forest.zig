@@ -663,6 +663,15 @@ pub const Forest = struct {
 
                 // Inherit all Info data except amp_node and autodef_stage
                 if (rubr.slc.lastPtr(my.info_path.items)) |last| {
+                    if (last.kind == .folder and last.autodef_stage != null and
+                        n.type == .file and amp.is_folder_metadata_fp(n.filepath))
+                    {
+                        const opening = rubr.slc.first(my.mero_tree.childIds(entry.id));
+                        // Only an opening paragraph can replace the pending folder definition.
+                        // Headings and bullets need the folder as their enclosing AMP path.
+                        if (opening == null or !my.mero_tree.cptr(opening.?).type.isText(.Paragraph))
+                            try my.commitAutodef(last);
+                    }
                     var info: Info = last.*;
                     info.amp_node = null; // Do not inherit amp_node
                     last.autodef_stage = null; // Take ownership of autodef_stage and meta to ensure it will be added only once via commitAutodef()
