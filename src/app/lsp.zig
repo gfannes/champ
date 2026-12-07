@@ -163,7 +163,7 @@ pub const Lsp = struct {
                     // Find definition filename/range corresponding to this src_filename and position
                     var def_filename: ?[]const u8 = null;
                     var range = dto.Range{};
-                    for (forest.amp_tree.tree.nodes.items) |entry| {
+                    for (forest.amp_tree.tree.nodes.items, 0..) |entry, id| {
                         const node = entry.data;
                         if (node.name == null)
                             continue;
@@ -176,7 +176,8 @@ pub const Lsp = struct {
 
                             const pos = location.pos orelse continue;
                             if (pos.row == position.line and (pos.cols.begin <= position.character and position.character <= pos.cols.end)) {
-                                if (rubr.slc.first(node.locations.items[0..node.def_count])) |def_loc| {
+                                const target = forest.amp_tree.tree.cptr(forest.amp_tree.canonicalId(id));
+                                if (rubr.slc.first(target.locations.items[0..target.def_count])) |def_loc| {
                                     def_filename = def_loc.path;
                                     const def_pos = def_loc.pos orelse continue;
                                     range.start = dto.Position{ .line = @intCast(def_pos.row), .character = @intCast(def_pos.cols.begin) };
@@ -519,7 +520,7 @@ pub const Lsp = struct {
         else
             null;
         const node_id = file_node orelse indexed_node orelse return null;
-        try appendReferences(a, forest, node_id, include_declaration, &seen, &locations);
+        try appendReferences(a, forest, forest.amp_tree.canonicalId(node_id), include_declaration, &seen, &locations);
         return locations.items;
     }
 

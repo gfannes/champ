@@ -87,6 +87,7 @@ pub const Forest = struct {
         target: amp.Tree.Id,
         grove_id: usize,
         path: amp.Path,
+        explicitly_absolute: bool,
         issue: Issue,
 
         fn isSimple(self: AliasDeclaration) bool {
@@ -178,6 +179,8 @@ pub const Forest = struct {
                 try alias_terms.put(alias_allocator, alias.issue.token.ptr, {});
                 const added = if (simple)
                     try self.amp_tree.addNameAlias(alias.target, alias.path.parts.items[0].content)
+                else if (alias.explicitly_absolute)
+                    try self.amp_tree.addAbsoluteAlias(alias.target, alias.path)
                 else
                     try self.amp_tree.addPathAlias(alias.target, alias.path);
                 if (!added) {
@@ -642,6 +645,7 @@ pub const Forest = struct {
 
             filepath: []const u8 = &.{},
             is_file_metadata: bool = false,
+            next_opening_paragraph_row: ?usize = null,
             grove_id: ?usize = null,
             do_process_amp_md: bool = false,
 
@@ -747,6 +751,7 @@ pub const Forest = struct {
                         defer my.filepath = n.filepath;
 
                         // Set is_file_metadata to true when we start processing the text
+                        my.next_opening_paragraph_row = 0;
                         defer my.is_file_metadata = true;
                         my.is_file_metadata = false;
 
@@ -793,6 +798,10 @@ pub const Forest = struct {
                         }
                     },
                     .text => |text| {
+                        // The Markdown parser emits one Paragraph node per source line.
+                        const opening_paragraph = n.type.isText(.Paragraph) and
+                            my.next_opening_paragraph_row == n.content_rows.begin;
+                        my.next_opening_paragraph_row = if (opening_paragraph) n.content_rows.end + 1 else null;
                         const opening_line = my.is_file_metadata and n.content_rows.begin == 0;
                         if (my.is_file_metadata)
                             // Metadata in the first paragraph of a file is for that file
@@ -840,7 +849,7 @@ pub const Forest = struct {
                                                 });
                                             };
                                         } else if (ap.is_definition) {
-                                            if (opening_line and line == 0) {
+                                            if ((opening_line and line == 0) or (opening_paragraph and ap.is_absolute)) {
                                                 if (info.file_autodef) |id| {
                                                     const grove_id = my.grove_id orelse return error.ExpectedGroveId;
                                                     try my.recordAlias(id, ap.*, grove_id, entry.id, term.word, .{ .row = line, .cols = cols });
@@ -923,6 +932,7 @@ pub const Forest = struct {
                     .target = id,
                     .grove_id = grove_id,
                     .path = path,
+                    .explicitly_absolute = parsed.is_absolute,
                     .issue = .{
                         .kind = .alias_collision,
                         .filepath = my.filepath,

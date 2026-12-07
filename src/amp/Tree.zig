@@ -24,6 +24,7 @@ phony: Tree.Entry = undefined,
 
 names: std.ArrayList([]const u8) = .empty,
 path_aliases: std.ArrayList(PathAlias) = .empty,
+autodef_synonyms: std.AutoHashMapUnmanaged(Id, Id) = .empty,
 
 pub fn init(a: std.mem.Allocator) !Self {
     var rv: Self = .{
@@ -44,6 +45,7 @@ pub fn deinit(self: *Self) void {
     self.names.deinit(self.a);
     for (self.path_aliases.items) |alias| self.a.free(alias.parts);
     self.path_aliases.deinit(self.a);
+    self.autodef_synonyms.deinit(self.a);
     for (self.tree.nodes.items) |*node|
         node.data.deinit();
     self.tree.deinit();
@@ -77,6 +79,31 @@ pub fn addNameAlias(self: *Self, id: Id, name: []const u8) !bool {
     return true;
 }
 
+// An explicit absolute alias can claim a generated definition for references.
+pub fn addAbsoluteAlias(self: *Self, id: Id, path: Path) !bool {
+    const source = self.findChildPath(self.root.id, path.parts.items, false) orelse
+        return self.addPathAlias(id, path);
+    if (source == id) return true;
+    if (self.autodef_synonyms.get(source)) |target| return target == id;
+
+    const node = self.tree.cptr(source);
+    if (!node.isKind(.Definition) or node.has_explicit_definition) return false;
+
+    // Each synonym must name its final canonical node. Reject chains and cycles.
+    if (self.autodef_synonyms.contains(id)) return false;
+    var targets = self.autodef_synonyms.valueIterator();
+    while (targets.next()) |target| {
+        if (target.* == source) return false;
+    }
+
+    try self.autodef_synonyms.put(self.a, source, id);
+    return true;
+}
+
+pub fn canonicalId(self: Self, id: Id) Id {
+    return self.autodef_synonyms.get(id) orelse id;
+}
+
 pub fn addPathAlias(self: *Self, id: Id, path: Path) !bool {
     var arena = std.heap.ArenaAllocator.init(self.a);
     defer arena.deinit();
@@ -89,7 +116,7 @@ pub fn addPathAlias(self: *Self, id: Id, path: Path) !bool {
         for (alias.parts[0..path.parts.items.len], path.parts.items) |existing, proposed| {
             if (!existing.matchesName(proposed.content)) break;
         } else {
-            if (self.findChildPath(id, alias.parts[path.parts.items.len..])) |target| {
+            if (self.findChildPath(id, alias.parts[path.parts.items.len..], true)) |target| {
                 if (target != alias.target) return false;
             }
         }
@@ -102,11 +129,14 @@ pub fn addPathAlias(self: *Self, id: Id, path: Path) !bool {
     return true;
 }
 
-fn findChildPath(self: Self, root: Id, parts: []const Path.Part) ?Id {
+fn findChildPath(self: Self, root: Id, parts: []const Path.Part, use_aliases: bool) ?Id {
     var parent = root;
     for (parts) |part| {
         for (self.tree.childIds(parent)) |child| {
-            if (self.tree.cptr(child).matchesName(part.content)) {
+            const node = self.tree.cptr(child);
+            const name = node.name orelse continue;
+            const matches = if (use_aliases) node.matchesName(part.content) else std.ascii.eqlIgnoreCase(name, part.content);
+            if (matches) {
                 parent = child;
                 break;
             }
@@ -156,7 +186,9 @@ pub fn addAbsolute(self: *Self, ap: Path, grove_id: usize, mero_id: mero.Tree.Id
 
     var location: Node.Location = .{ .kind = .Definition, .grove_id = grove_id, .path = filepath, .mero_id = mero_id, .pos = pos };
 
-    try self.tree.ptr(leaf_id).appendLocation(location);
+    const node = self.tree.ptr(leaf_id);
+    try node.appendLocation(location);
+    node.has_explicit_definition = node.has_explicit_definition or pos != null;
 
     location.kind = .Implicit;
     var id = leaf_id;
@@ -331,20 +363,23 @@ fn resolveCandidates(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.All
         pub fn call(my: *My, entry: Tree.Entry, before: bool) !void {
             if (!before or entry.id == my.outer.root.id)
                 return;
-            if (my.ap.is_worker and !entry.data.is_worker)
+            const canonical_id = my.outer.canonicalId(entry.id);
+            const node = my.outer.tree.cptr(canonical_id);
+            if (my.ap.is_worker and !node.is_worker)
                 return;
             const cost = my.bestFitCost(entry) orelse return;
             const candidate: Candidate = .{
-                .id = entry.id,
-                .same_grove = if (my.grove_id) |id| entry.data.definedInGrove(id) else false,
-                .implicit = entry.data.isKind(.Implicit),
+                .id = canonical_id,
+                .same_grove = if (my.grove_id) |id| node.definedInGrove(id) else false,
+                .implicit = node.isKind(.Implicit),
                 .cost = cost,
             };
             if (my.best) |best| {
                 switch (candidate.compare(best)) {
                     .lt => {},
                     .eq => {
-                        try my.tied.append(my.arena, candidate.id);
+                        if (candidate.id != best.id and std.mem.indexOfScalar(Id, my.tied.items, candidate.id) == null)
+                            try my.tied.append(my.arena, candidate.id);
                         return;
                     },
                     .gt => return,
@@ -652,4 +687,53 @@ test "AMP aliases resolve descendants without creating nodes" {
     path.is_absolute = false;
     try std.testing.expectEqual(report, (try index.resolve(&tree, path, 0, arena)).?.id);
     try std.testing.expectEqual(count, tree.tree.nodes.items.len);
+}
+
+test "absolute autodef synonyms consolidate reference candidates only" {
+    const a = std.testing.allocator;
+    var tree = try Self.init(a);
+    defer tree.deinit();
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
+
+    var path = Path.init(a);
+    defer path.deinit();
+    path.is_absolute = true;
+    try path.parts.appendSlice(a, &.{ .{ .content = "auro" }, .{ .content = "korg" } });
+    const source = try tree.addAbsolute(path, 0, 0, "source", null);
+    try path.parts.append(a, .{ .content = "liveextreme" });
+    const child = try tree.addAbsolute(path, 0, 1, "child", null);
+    path.parts.items.len = 2;
+    path.parts.items[0].content = "company";
+    const canonical = try tree.addAbsolute(path, 0, 2, "canonical", null);
+    path.parts.items[0].content = "auro";
+
+    try std.testing.expect(try tree.addAbsoluteAlias(canonical, path));
+    try std.testing.expectEqual(canonical, (try tree.resolve(path, 0, arena)).?.id);
+    try std.testing.expectEqual(source, (try tree.tree.parent(child)).?.id);
+
+    path.is_absolute = false;
+    _ = path.parts.orderedRemove(0);
+    const index = try ReferenceIndex.build(&tree, arena);
+    const result = (try index.resolve(&tree, path, 0, arena)).?;
+    try std.testing.expectEqual(canonical, result.id);
+    try std.testing.expectEqual(@as(usize, 0), result.alternatives.len);
+
+    path.is_absolute = true;
+    try path.parts.insert(a, 0, .{ .content = "auro" });
+    try path.parts.append(a, .{ .content = "liveextreme" });
+    try std.testing.expectEqual(child, (try index.resolve(&tree, path, 0, arena)).?.id);
+    path.parts.items[0].content = "company";
+    try std.testing.expectEqual(null, try index.resolve(&tree, path, 0, arena));
+
+    path.parts.items.len = 2;
+    path.parts.items[0].content = "independent";
+    const independent = try tree.addAbsolute(path, 0, 3, "independent", .{});
+    try std.testing.expect(!try tree.addAbsoluteAlias(canonical, path));
+    path.is_absolute = false;
+    _ = path.parts.orderedRemove(0);
+    const ambiguous = (try tree.resolve(path, 0, arena)).?;
+    try std.testing.expectEqual(canonical, ambiguous.id);
+    try std.testing.expectEqualSlices(Id, &.{independent}, ambiguous.alternatives);
 }
