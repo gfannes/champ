@@ -39,7 +39,7 @@ File-level matches can jump to the beginning of a file. For a folder match, Cham
 
 The navigation keys above follow [Helix’s default Goto keymap](https://docs.helix-editor.com/keymap.html#goto-mode).
 
-At line 1, column 1, `gr` can use the file-level AMP definition, including a definition derived from the filename. An AMP path under the cursor takes precedence. For ordinary lookups, a reference token takes precedence over an overlapping enclosing node. Ambiguous references still use the first tied candidate for dependency aggregation, even though `gr` displays references for all of them.
+At line 1, column 1, `gr` can use the file-level AMP definition, including a definition derived from the filename. File-level results open at line 1, column 1. Folder-level results each jump to their own entry in a shared temporary Markdown report with links to the original folders. Champ removes the report when the server exits. An AMP path under the cursor takes precedence. For ordinary lookups, a reference token takes precedence over an overlapping enclosing node. Ambiguous references still use the first tied candidate for dependency aggregation, even though `gr` displays references for all of them.
 
 Declaration, implementation, and type definition are plan shortcuts. They read query parts from the `.extra` array in `~/.config/champ/fui.zon` on each request. When that setting is absent, they run the default plan query. For example, the following limits all three shortcuts to Todo and WIP nodes under the `project` path component.
 

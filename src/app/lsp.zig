@@ -7,6 +7,7 @@ const lsp = rubr.lsp;
 const cfg = @import("../cfg.zig");
 const mero = @import("../mero.zig");
 const amp = @import("../amp.zig");
+const filex = @import("../filex.zig");
 const qry = @import("../qry.zig");
 const Plan = @import("plan.zig");
 const Diagnostics = @import("diagnostics.zig").Batch;
@@ -29,7 +30,7 @@ pub const Lsp = struct {
     cli_args: *const cfg.cli.Args,
 
     forest_pp: ForestPP = undefined,
-    folder_reports: std.StringHashMapUnmanaged([]const u8) = .empty,
+    reports: std.StringHashMapUnmanaged([]const u8) = .empty,
 
     pub fn init(self: *Self) !void {
         self.forest_pp = .{ .env = self.env, .cli_args = self.cli_args };
@@ -37,13 +38,13 @@ pub const Lsp = struct {
     }
     pub fn deinit(self: *Self) void {
         self.forest_pp.deinit();
-        var reports = self.folder_reports.iterator();
+        var reports = self.reports.iterator();
         while (reports.next()) |report| {
             std.Io.Dir.deleteFileAbsolute(self.env.io, report.value_ptr.*) catch {};
             self.env.a.free(report.value_ptr.*);
             self.env.a.free(report.key_ptr.*);
         }
-        self.folder_reports.deinit(self.env.a);
+        self.reports.deinit(self.env.a);
     }
 
     pub fn call(self: *Self) !void {
@@ -283,7 +284,10 @@ pub const Lsp = struct {
                     const src_filename = try uriToPath_(textdoc.uri, &src_filename_buf, aaa, self.env.io);
 
                     const include_declaration = if (params.context) |context| context.includeDeclaration orelse true else true;
-                    const locations = try findReferences(aaa, forest, src_filename, position, include_declaration);
+                    var folders: std.ArrayList(FolderReference) = .empty;
+                    const locations = try findReferences(aaa, forest, src_filename, position, include_declaration, &folders);
+                    if (locations) |items|
+                        try self.fillFolderReferences(aaa, items, folders.items);
                     try connection.send(locations);
                 } else if (request.is("textDocument/documentSymbol")) {
                     const params = request.params orelse return error.ExpectedParams;
@@ -432,17 +436,23 @@ pub const Lsp = struct {
                 });
         }
 
-        const report = try self.folderReport(folder.path);
+        const folder_uri: std.Uri.Component = .{ .raw = folder.path };
+        const markdown = try std.fmt.allocPrint(
+            a,
+            "# Folder match\n\n{s}\n\n[Folder](<file://{f}>)\n\nThis folder has no indexed folder metadata file or linked source location.\n",
+            .{ folder.path, std.fmt.alt(folder_uri, .formatPath) },
+        );
+        const report = try self.markdownReport(markdown);
         return Diagnostics.location(a, forest, report, null, .{});
     }
 
-    fn folderReport(self: *Self, folder: []const u8) ![]const u8 {
-        if (self.folder_reports.get(folder)) |path|
+    fn markdownReport(self: *Self, markdown: []const u8) ![]const u8 {
+        if (self.reports.get(markdown)) |path|
             return path;
 
         const a = self.env.a;
-        const folder_key = try a.dupe(u8, folder);
-        errdefer a.free(folder_key);
+        const key = try a.dupe(u8, markdown);
+        errdefer a.free(key);
         const io = self.env.io;
         var nonce: u64 = undefined;
         io.random(std.mem.asBytes(&nonce));
@@ -457,14 +467,40 @@ pub const Lsp = struct {
         defer file.close(io);
         var buf: [1024]u8 = undefined;
         var writer = file.writer(io, &buf);
-        const folder_uri: std.Uri.Component = .{ .raw = folder };
-        try writer.interface.print(
-            "# Folder match\n\n{s}\n\n[Folder](<file://{f}>)\n\nThis folder has no indexed folder metadata file or linked source location.\n",
-            .{ folder, std.fmt.alt(folder_uri, .formatPath) },
-        );
+        try writer.interface.writeAll(markdown);
         try writer.interface.flush();
-        try self.folder_reports.put(a, folder_key, path);
+        try self.reports.put(a, key, path);
         return path;
+    }
+
+    const FolderReference = struct {
+        index: usize,
+        location: amp.Node.Location,
+    };
+
+    fn fillFolderReferences(self: *Self, a: std.mem.Allocator, locations: []lsp.dto.Location, folders: []const FolderReference) !void {
+        if (folders.len == 0)
+            return;
+
+        var markdown: std.Io.Writer.Allocating = .init(a);
+        const writer = &markdown.writer;
+        try writer.writeAll("# Folder locations\n\n");
+        for (folders) |folder| {
+            const label = switch (folder.location.kind) {
+                .Definition => "Definition",
+                .Implicit => "Implicit definition",
+                .Reference => "Reference",
+            };
+            const path: std.Uri.Component = .{ .raw = folder.location.path };
+            try writer.print("## {s}\n\n<file://{f}>\n\n", .{ label, std.fmt.alt(path, .formatPath) });
+        }
+
+        const report: std.Uri.Component = .{ .raw = try self.markdownReport(markdown.written()) };
+        const uri = try std.fmt.allocPrint(a, "file://{f}", .{std.fmt.alt(report, .formatPath)});
+        for (folders, 0..) |folder, index| {
+            const start: lsp.dto.Position = .{ .line = @intCast(2 + index * 4) };
+            locations[folder.index] = .{ .uri = uri, .range = .{ .start = start, .end = start } };
+        }
     }
 
     fn findReferences(
@@ -473,6 +509,7 @@ pub const Lsp = struct {
         filename: []const u8,
         position: lsp.dto.Position,
         include_declaration: bool,
+        folders: *std.ArrayList(FolderReference),
     ) !?[]lsp.dto.Location {
         var locations: std.ArrayList(lsp.dto.Location) = .empty;
         var seen: std.StringHashMapUnmanaged(void) = .empty;
@@ -485,9 +522,9 @@ pub const Lsp = struct {
                 continue;
 
             const resolution = issue.kind.ambiguous;
-            try appendReferences(a, forest, resolution.id, include_declaration, &seen, &locations);
+            try appendReferences(a, forest, resolution.id, include_declaration, &seen, &locations, folders);
             for (resolution.alternatives) |id|
-                try appendReferences(a, forest, id, include_declaration, &seen, &locations);
+                try appendReferences(a, forest, id, include_declaration, &seen, &locations, folders);
             return locations.items;
         }
 
@@ -520,7 +557,7 @@ pub const Lsp = struct {
         else
             null;
         const node_id = file_node orelse indexed_node orelse return null;
-        try appendReferences(a, forest, forest.amp_tree.canonicalId(node_id), include_declaration, &seen, &locations);
+        try appendReferences(a, forest, forest.amp_tree.canonicalId(node_id), include_declaration, &seen, &locations, folders);
         return locations.items;
     }
 
@@ -565,11 +602,25 @@ pub const Lsp = struct {
         include_declaration: bool,
         seen: *std.StringHashMapUnmanaged(void),
         locations: *std.ArrayList(lsp.dto.Location),
+        folders: *std.ArrayList(FolderReference),
     ) !void {
         for (forest.amp_tree.tree.cptr(id).locations.items) |location| {
             if (!include_declaration and location.kind != .Reference)
                 continue;
-            const pos = location.pos orelse continue;
+            const source = forest.mero_tree.cptr(location.mero_id);
+            if (source.type == .folder) {
+                const key = try std.fmt.allocPrint(a, "{s}\x00{s}", .{ location.path, @tagName(location.kind) });
+                if ((try seen.getOrPut(a, key)).found_existing)
+                    continue;
+                try folders.append(a, .{ .index = locations.items.len, .location = location });
+                try locations.append(a, .{ .uri = "", .range = .{} });
+                continue;
+            }
+            const pos = location.pos orelse blk: {
+                if (source.type != .file)
+                    continue;
+                break :blk filex.Pos{};
+            };
             const key = try std.fmt.allocPrint(a, "{s}\x00{}:{}:{}", .{
                 location.path, pos.row, pos.cols.begin, pos.cols.end,
             });
