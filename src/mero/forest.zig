@@ -197,7 +197,7 @@ pub const Forest = struct {
         }
 
         try s.mark(.{ .ix = 2, .name = "resolveAmps" });
-        try self.resolveAmps(&alias_terms);
+        try self.resolveAmps(&alias_terms, alias_allocator);
 
         try s.mark(.{ .ix = 3, .name = "aggregateAmps" });
         try self.aggregateAmps();
@@ -479,7 +479,8 @@ pub const Forest = struct {
         try self.amp_tree.aggregateDependencies();
     }
 
-    fn resolveAmps(self: *Self, alias_terms: *const AliasTerms) !void {
+    fn resolveAmps(self: *Self, alias_terms: *const AliasTerms, scratch: std.mem.Allocator) !void {
+        const reference_index = try amp.Tree.ReferenceIndex.build(&self.amp_tree, scratch);
         var cb = struct {
             const My = @This();
 
@@ -489,6 +490,7 @@ pub const Forest = struct {
             mero_tree: *const mero.Tree,
             amp_tree: *amp.Tree,
             alias_terms: *const AliasTerms,
+            reference_index: *const amp.Tree.ReferenceIndex,
 
             filepath: []const u8 = &.{},
             grove_id: ?usize = null,
@@ -547,7 +549,7 @@ pub const Forest = struct {
                                         } else {
                                             const grove_id = my.grove_id orelse return error.ExpectedGroveId;
 
-                                            const resolution = try my.amp_tree.resolve(ap.*, my.grove_id, my.aa);
+                                            const resolution = try my.reference_index.resolve(my.amp_tree, ap.*, my.grove_id, my.aa);
                                             const amp_node = if (resolution) |r| r.id else try my.amp_tree.addPhony(ap.*);
                                             if (resolution == null or resolution.?.alternatives.len != 0) {
                                                 try my.issues.append(my.aa, .{
@@ -592,6 +594,7 @@ pub const Forest = struct {
             .mero_tree = &self.mero_tree,
             .amp_tree = &self.amp_tree,
             .alias_terms = alias_terms,
+            .reference_index = &reference_index,
             .issues = &self.issues,
         };
         try self.mero_tree.dfsAll(&cb);

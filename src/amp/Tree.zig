@@ -229,7 +229,78 @@ pub const Resolution = struct {
     alternatives: []const Id,
 };
 
+// A match must end at the reference's last component. Index canonical names,
+// sibling aliases, and the final components of full-path aliases in DFS order.
+pub const ReferenceIndex = struct {
+    const NameContext = struct {
+        pub fn hash(_: NameContext, name: []const u8) u64 {
+            var value = std.hash.Fnv1a_64.init();
+            for (name) |byte|
+                value.update(&.{std.ascii.toLower(byte)});
+            return value.final();
+        }
+
+        pub fn eql(_: NameContext, a: []const u8, b: []const u8) bool {
+            return std.ascii.eqlIgnoreCase(a, b);
+        }
+    };
+
+    names: std.HashMapUnmanaged([]const u8, std.ArrayList(Id), NameContext, 80) = .empty,
+
+    pub fn build(tree: *Self, arena: std.mem.Allocator) !ReferenceIndex {
+        var alias_names: std.AutoHashMapUnmanaged(Id, std.ArrayList([]const u8)) = .empty;
+        for (tree.path_aliases.items) |alias| {
+            const last = rubr.slc.last(alias.parts) orelse continue;
+            const entry = try alias_names.getOrPut(arena, alias.target);
+            if (!entry.found_existing)
+                entry.value_ptr.* = .empty;
+            try entry.value_ptr.append(arena, last.content);
+        }
+
+        var index: ReferenceIndex = .{};
+        var cb = struct {
+            index: *ReferenceIndex,
+            alias_names: *const @TypeOf(alias_names),
+            arena: std.mem.Allocator,
+            root: Id,
+
+            pub fn call(my: @This(), entry: Tree.Entry, before: bool) !void {
+                if (!before or entry.id == my.root)
+                    return;
+                if (entry.data.name) |name|
+                    try my.index.add(my.arena, name, entry.id);
+                for (entry.data.aliases.items) |alias|
+                    try my.index.add(my.arena, alias, entry.id);
+                if (my.alias_names.get(entry.id)) |names| {
+                    for (names.items) |name|
+                        try my.index.add(my.arena, name, entry.id);
+                }
+            }
+        }{ .index = &index, .alias_names = &alias_names, .arena = arena, .root = tree.root.id };
+        try tree.tree.dfs(tree.root.id, &cb);
+        return index;
+    }
+
+    fn add(self: *ReferenceIndex, arena: std.mem.Allocator, name: []const u8, id: Id) !void {
+        const entry = try self.names.getOrPut(arena, name);
+        if (!entry.found_existing)
+            entry.value_ptr.* = .empty;
+        if (rubr.slc.last(entry.value_ptr.items) != id)
+            try entry.value_ptr.append(arena, id);
+    }
+
+    pub fn resolve(self: *const ReferenceIndex, tree: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator) !?Resolution {
+        const last = rubr.slc.last(ap.parts.items) orelse return null;
+        const candidates = self.names.get(last.content) orelse return null;
+        return tree.resolveCandidates(ap, grove_id, arena, candidates.items);
+    }
+};
+
 pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator) !?Resolution {
+    return self.resolveCandidates(ap, grove_id, arena, null);
+}
+
+fn resolveCandidates(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator, candidates: ?[]const Id) !?Resolution {
     if (ap.parts.items.len == 0)
         return null;
 
@@ -345,8 +416,12 @@ pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator
         }
     }{ .ap = ap, .grove_id = grove_id, .outer = self, .arena = arena };
 
-    // Definitions below an implicit parent can belong to a different grove than that parent.
-    try self.tree.dfs(self.root.id, &cb);
+    if (candidates) |ids| {
+        for (ids) |id|
+            try cb.call(.{ .id = id, .data = self.tree.ptr(id) }, true);
+    } else {
+        try self.tree.dfs(self.root.id, &cb);
+    }
     const best = cb.best orelse return null;
     return .{ .id = best.id, .alternatives = cb.tied.items };
 }
@@ -559,10 +634,22 @@ test "AMP aliases resolve descendants without creating nodes" {
     try std.testing.expect(try tree.addPathAlias(report, path));
     try std.testing.expect(!try tree.addPathAlias(other, path));
 
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
+    const index = try ReferenceIndex.build(&tree, arena);
+    try std.testing.expectEqual(report, (try index.resolve(&tree, path, 0, arena)).?.id);
+
     try path.parts.append(a, .{ .content = "review" });
     try std.testing.expectEqual(review, (try tree.resolve(path, 0, a)).?.id);
+    try std.testing.expectEqual(review, (try index.resolve(&tree, path, 0, arena)).?.id);
     path.parts.items[0].content = "project";
     path.parts.items[1].content = "SUMMARY";
     try std.testing.expectEqual(review, (try tree.resolve(path, 0, a)).?.id);
+    try std.testing.expectEqual(review, (try index.resolve(&tree, path, 0, arena)).?.id);
+    path.parts.items.len = 1;
+    path.parts.items[0].content = "SUMMARY";
+    path.is_absolute = false;
+    try std.testing.expectEqual(report, (try index.resolve(&tree, path, 0, arena)).?.id);
     try std.testing.expectEqual(count, tree.tree.nodes.items.len);
 }
