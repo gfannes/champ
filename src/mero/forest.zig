@@ -1073,7 +1073,7 @@ pub const Forest = struct {
                 const basename = std.fs.path.basename(filepath);
                 const stem = basename[0 .. basename.len - std.fs.path.extension(basename).len];
                 if (info.autodef_from_acronym) {
-                    if (trailingAcronym(stem)) |acronym| return acronym;
+                    if (trailingParenthesizedName(stem)) |name| return name;
                 }
                 if (!info.autodef_from_file) return null;
 
@@ -1084,17 +1084,12 @@ pub const Forest = struct {
                 return stem;
             }
 
-            fn trailingAcronym(stem: []const u8) ?[]const u8 {
+            fn trailingParenthesizedName(stem: []const u8) ?[]const u8 {
                 if (!std.mem.endsWith(u8, stem, ")")) return null;
                 const start = std.mem.lastIndexOfScalar(u8, stem, '(') orelse return null;
-                const acronym = stem[start + 1 .. stem.len - 1];
-                var has_letter = false;
-                for (acronym) |char| {
-                    if (std.ascii.isUpper(char)) {
-                        has_letter = true;
-                    } else if (!std.ascii.isDigit(char)) return null;
-                }
-                return if (has_letter) acronym else null;
+                const name = stem[start + 1 .. stem.len - 1];
+                if (name.len == 0 or std.mem.indexOfScalar(u8, name, ')') != null) return null;
+                return name;
             }
         }{
             .env = self.env,

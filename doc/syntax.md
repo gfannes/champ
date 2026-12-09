@@ -13,7 +13,7 @@
 
 With `&.autodef:from_file`, the filename stem supplies the canonical name after removing any leading number followed by a hyphen, such as `10-`. Definitions on the opening line are aliases for that file node. With folder autodef also enabled, if `project/10-report.md` starts with `&&summary &&:archive:report &&old:report`, the same node is available as `:project:report`, `:project:summary`, `:archive:report`, and `:project:old:report`. These paths can also be used as prefixes for descendants. Champ reports a collision if an alias would claim a path already used by another node.
 
-With `&.autodef:from_acronym`, a trailing uppercase acronym in parentheses supplies the canonical name. For example, `Hyper Text Transport Protocol (HTTP).md` becomes `http`. Acronyms may also contain digits, as in `(HTTP2)`. Enable `&.autodef:from_file` as well to fall back to the filename stem for files without an acronym.
+With `&.autodef:from_acronym`, a nonempty name in parentheses at the end of the filename stem supplies the canonical name, regardless of capitalization. For example, `Hyper Text Transport Protocol (Http2).md` becomes `http2`. Enable `&.autodef:from_file` as well to fall back to the filename stem when there is no trailing parenthesized name.
 
 A reference can end at an intermediate component of a path alias. With an alias at `:person:fly:zeng`, both `&fly` and `&person:fly` can resolve to its target. Champ tries ordinary reference matches first, then checks alias prefixes.
 
