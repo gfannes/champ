@@ -55,6 +55,8 @@ Use `Space d` to see diagnostics associated with the current file and `Space D` 
 
 Champ publishes recoverable loading issues, including unresolved references, ambiguities, invalid annotations and configuration, missing parent definitions, and unsupported extensions. An ambiguous reference is a warning at the reference itself. Candidate definitions in other files also receive informational diagnostics so the ambiguity appears in their file pickers.
 
+Add `&.error:ambiguous:mute` or `&.error:unresolved:mute` to a folder’s `&.md` to suppress the corresponding issues for references in that folder and its subfolders. You can use both settings. Muting an ambiguity also suppresses the informational diagnostics on its candidate definitions. The same settings apply to `champ ch`.
+
 Champ builds its index from saved files. Saving a known file normally reparses that file and rebuilds AMP dependencies and diagnostics across all groves. Requests wait during this in-place update. Replaced file data stays allocated until the next full reload.
 
 Watched-file notifications, the `reload` code action (`Space a` in Helix), and saves that cannot be handled in place trigger a full reload. Champ checks for configuration changes about once a second and performs a full refresh every five minutes. Requests can use the previous successful snapshot while a full reload builds. The index becomes available after the first successful load.

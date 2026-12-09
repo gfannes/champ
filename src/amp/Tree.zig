@@ -261,8 +261,7 @@ pub const Resolution = struct {
     alternatives: []const Id,
 };
 
-// A match must end at the reference's last component. Index canonical names,
-// sibling aliases, and the final components of full-path aliases in DFS order.
+// Index ordinary matches in DFS order and keep partial alias paths as fallbacks.
 pub const ReferenceIndex = struct {
     const NameContext = struct {
         pub fn hash(_: NameContext, name: []const u8) u64 {
@@ -279,7 +278,10 @@ pub const ReferenceIndex = struct {
 
     names: std.HashMapUnmanaged([]const u8, std.ArrayList(Id), NameContext, 80) = .empty,
 
+    alias_prefixes: std.HashMapUnmanaged([]const u8, std.ArrayList(PathAlias), NameContext, 80) = .empty,
+
     pub fn build(tree: *Self, arena: std.mem.Allocator) !ReferenceIndex {
+        var index: ReferenceIndex = .{};
         var alias_names: std.AutoHashMapUnmanaged(Id, std.ArrayList([]const u8)) = .empty;
         for (tree.path_aliases.items) |alias| {
             const last = rubr.slc.last(alias.parts) orelse continue;
@@ -287,9 +289,13 @@ pub const ReferenceIndex = struct {
             if (!entry.found_existing)
                 entry.value_ptr.* = .empty;
             try entry.value_ptr.append(arena, last.content);
+            for (alias.parts[0 .. alias.parts.len - 1], 1..) |part, len| {
+                const prefixes = try index.alias_prefixes.getOrPut(arena, part.content);
+                if (!prefixes.found_existing) prefixes.value_ptr.* = .empty;
+                try prefixes.value_ptr.append(arena, .{ .target = alias.target, .parts = alias.parts[0..len] });
+            }
         }
 
-        var index: ReferenceIndex = .{};
         var cb = struct {
             index: *ReferenceIndex,
             alias_names: *const @TypeOf(alias_names),
@@ -323,16 +329,17 @@ pub const ReferenceIndex = struct {
 
     pub fn resolve(self: *const ReferenceIndex, tree: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator) !?Resolution {
         const last = rubr.slc.last(ap.parts.items) orelse return null;
-        const candidates = self.names.get(last.content) orelse return null;
-        return tree.resolveCandidates(ap, grove_id, arena, candidates.items);
+        const candidates = if (self.names.get(last.content)) |names| names.items else &.{};
+        const prefixes = if (self.alias_prefixes.get(last.content)) |aliases| aliases.items else &.{};
+        return tree.resolveCandidates(ap, grove_id, arena, candidates, prefixes);
     }
 };
 
 pub fn resolve(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator) !?Resolution {
-    return self.resolveCandidates(ap, grove_id, arena, null);
+    return self.resolveCandidates(ap, grove_id, arena, null, &.{});
 }
 
-fn resolveCandidates(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator, candidates: ?[]const Id) !?Resolution {
+fn resolveCandidates(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.Allocator, candidates: ?[]const Id, prefixes: []const PathAlias) !?Resolution {
     if (ap.parts.items.len == 0)
         return null;
 
@@ -363,11 +370,15 @@ fn resolveCandidates(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.All
         pub fn call(my: *My, entry: Tree.Entry, before: bool) !void {
             if (!before or entry.id == my.outer.root.id)
                 return;
-            const canonical_id = my.outer.canonicalId(entry.id);
+            const cost = my.bestFitCost(entry) orelse return;
+            try my.consider(entry.id, cost);
+        }
+
+        fn consider(my: *My, target: Id, cost: usize) !void {
+            const canonical_id = my.outer.canonicalId(target);
             const node = my.outer.tree.cptr(canonical_id);
             if (my.ap.is_worker and !node.is_worker)
                 return;
-            const cost = my.bestFitCost(entry) orelse return;
             const candidate: Candidate = .{
                 .id = canonical_id,
                 .same_grove = if (my.grove_id) |id| node.definedInGrove(id) else false,
@@ -456,6 +467,12 @@ fn resolveCandidates(self: *Self, ap: Path, grove_id: ?usize, arena: std.mem.All
             try cb.call(.{ .id = id, .data = self.tree.ptr(id) }, true);
     } else {
         try self.tree.dfs(self.root.id, &cb);
+    }
+    if (cb.best == null) {
+        for (prefixes) |prefix| {
+            const cost = cb.fitCost(.{ .tree = self, .next_id = null, .alias = null, .prefix = prefix.parts }) orelse continue;
+            try cb.consider(prefix.target, cost);
+        }
     }
     const best = cb.best orelse return null;
     return .{ .id = best.id, .alternatives = cb.tied.items };
@@ -686,6 +703,12 @@ test "AMP aliases resolve descendants without creating nodes" {
     path.parts.items[0].content = "SUMMARY";
     path.is_absolute = false;
     try std.testing.expectEqual(report, (try index.resolve(&tree, path, 0, arena)).?.id);
+    path.parts.items[0].content = "ARCHIVE";
+    try std.testing.expectEqual(report, (try index.resolve(&tree, path, 0, arena)).?.id);
+    path.is_absolute = true;
+    try std.testing.expectEqual(report, (try index.resolve(&tree, path, 0, arena)).?.id);
+    path.parts.items[0].content = "project";
+    try std.testing.expectEqual((try tree.resolve(path, 0, arena)).?.id, (try index.resolve(&tree, path, 0, arena)).?.id);
     try std.testing.expectEqual(count, tree.tree.nodes.items.len);
 }
 

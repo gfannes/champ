@@ -15,6 +15,8 @@ With `&.autodef:from_file`, the filename stem supplies the canonical name after 
 
 With `&.autodef:from_acronym`, a trailing uppercase acronym in parentheses supplies the canonical name. For example, `Hyper Text Transport Protocol (HTTP).md` becomes `http`. Acronyms may also contain digits, as in `(HTTP2)`. Enable `&.autodef:from_file` as well to fall back to the filename stem for files without an acronym.
 
+A reference can end at an intermediate component of a path alias. With an alias at `:person:fly:zeng`, both `&fly` and `&person:fly` can resolve to its target. Champ tries ordinary reference matches first, then checks alias prefixes.
+
 ## Synonyms for generated definitions
 
 If two generated paths name the same entity, add an absolute alias in the opening paragraph of the file whose autodef should be canonical. For example, put this in `company/KORG.md`.
