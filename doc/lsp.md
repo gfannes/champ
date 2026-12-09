@@ -55,7 +55,7 @@ Use `Space d` to see diagnostics associated with the current file and `Space D` 
 
 Champ publishes recoverable loading issues, including unresolved references, ambiguities, invalid annotations and configuration, missing parent definitions, and unsupported extensions. An ambiguous reference is a warning at the reference itself. Candidate definitions in other files also receive informational diagnostics so the ambiguity appears in their file pickers.
 
-Add `&.error:ambiguous:mute` or `&.error:unresolved:mute` to a folder’s `&.md` to suppress the corresponding issues for references in that folder and its subfolders. You can use both settings. Muting an ambiguity also suppresses the informational diagnostics on its candidate definitions. The same settings apply to `champ ch`.
+Add `&.error:ambiguous:mute` or `&.error:unresolved:mute` to a folder’s `&.md` to suppress the corresponding issues for references in that folder and its subfolders. Add `&.error:other:mute` to suppress wikilink issues and other diagnostics, such as invalid annotations or unsupported extensions, throughout the same folder scope. The settings can be combined. Muting an ambiguity also suppresses the informational diagnostics on its candidate definitions. The same settings apply to `champ ch`.
 
 Champ builds its index from saved files. Saving a known file normally reparses that file and rebuilds AMP dependencies and diagnostics across all groves. Requests wait during this in-place update. Replaced file data stays allocated until the next full reload.
 

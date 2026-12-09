@@ -163,9 +163,10 @@ pub const Forest = struct {
         self.valid = true;
     }
 
-    const ReferenceMutes = struct {
+    const IssueMutes = struct {
         ambiguous: bool = false,
         unresolved: bool = false,
+        other: bool = false,
     };
 
     fn analyze(self: *Self, s: *rubr.profile.Scope) !void {
@@ -175,8 +176,8 @@ pub const Forest = struct {
         defer alias_arena.deinit();
         const alias_allocator = alias_arena.allocator();
         var declarations: std.ArrayList(AliasDeclaration) = .empty;
-        const reference_mutes = try alias_allocator.alloc(ReferenceMutes, self.mero_tree.nodes.items.len);
-        try self.createDefs(alias_allocator, &declarations, reference_mutes);
+        const issue_mutes = try alias_allocator.alloc(IssueMutes, self.mero_tree.nodes.items.len);
+        try self.createDefs(alias_allocator, &declarations, issue_mutes);
         var alias_terms: AliasTerms = .empty;
         // Register sibling names first so complete paths can use them when checking collisions.
         for ([_]bool{ true, false }) |simple| {
@@ -206,19 +207,38 @@ pub const Forest = struct {
         }
 
         try s.mark(.{ .ix = 2, .name = "resolveAmps" });
-        try self.resolveAmps(&alias_terms, alias_allocator, reference_mutes);
+        try self.resolveAmps(&alias_terms, alias_allocator, issue_mutes);
 
         try s.mark(.{ .ix = 3, .name = "aggregateAmps" });
         try self.aggregateAmps();
 
         try s.mark(.{ .ix = 4, .name = "aggregateData" });
         try self.amp_tree.aggregateData();
-        for (self.issues.items) |*issue| {
-            const id = issue.mero_id orelse continue;
-            const source = self.mero_tree.cptr(id);
-            if (source.amp_node) |node_id|
-                issue.rank = .forNode(&self.amp_tree, self.amp_tree.tree.cptr(node_id).*);
+        var issue_count: usize = 0;
+        for (self.issues.items) |issue| {
+            var kept = issue;
+            if (issue.mero_id) |id| {
+                switch (issue.kind) {
+                    .ambiguous, .unresolved => {},
+                    else => {
+                        var folder_id = id;
+                        while (self.mero_tree.cptr(folder_id).type != .folder)
+                            folder_id = (try self.mero_tree.parent(folder_id)).?.id;
+                        if (issue_mutes[folder_id].other)
+                            continue;
+                    },
+                }
+                if (issue.kind == .unsupported_extension) {
+                    // The ID identifies the enclosing folder, since the file was skipped.
+                    kept.mero_id = null;
+                } else if (self.mero_tree.cptr(id).amp_node) |node_id| {
+                    kept.rank = .forNode(&self.amp_tree, self.amp_tree.tree.cptr(node_id).*);
+                }
+            }
+            self.issues.items[issue_count] = kept;
+            issue_count += 1;
         }
+        self.issues.items.len = issue_count;
         std.sort.block(Issue, self.issues.items, {}, Issue.lessThan);
 
         try s.stop();
@@ -463,6 +483,7 @@ pub const Forest = struct {
                                 .kind = .unsupported_extension,
                                 .filepath = try my.aa.dupe(u8, filepath),
                                 .token = try my.aa.dupe(u8, my_ext),
+                                .mero_id = rubr.slc.last(my.node_stack.items),
                             });
                         }
                     },
@@ -488,7 +509,7 @@ pub const Forest = struct {
         try self.amp_tree.aggregateDependencies();
     }
 
-    fn resolveAmps(self: *Self, alias_terms: *const AliasTerms, scratch: std.mem.Allocator, reference_mutes: []const ReferenceMutes) !void {
+    fn resolveAmps(self: *Self, alias_terms: *const AliasTerms, scratch: std.mem.Allocator, issue_mutes: []const IssueMutes) !void {
         const reference_index = try amp.Tree.ReferenceIndex.build(&self.amp_tree, scratch);
         var cb = struct {
             const My = @This();
@@ -500,8 +521,8 @@ pub const Forest = struct {
             amp_tree: *amp.Tree,
             alias_terms: *const AliasTerms,
             reference_index: *const amp.Tree.ReferenceIndex,
-            reference_mutes: []const ReferenceMutes,
-            file_mutes: ReferenceMutes = .{},
+            issue_mutes: []const IssueMutes,
+            file_mutes: IssueMutes = .{},
 
             filepath: []const u8 = &.{},
             grove_id: ?usize = null,
@@ -521,7 +542,7 @@ pub const Forest = struct {
                         my.filepath = n.filepath;
                         my.is_new_file = true;
                         const parent = (try my.mero_tree.parent(entry.id)).?;
-                        my.file_mutes = my.reference_mutes[parent.id];
+                        my.file_mutes = my.issue_mutes[parent.id];
                     },
                     .text => |text| {
                         defer my.is_new_file = false;
@@ -568,7 +589,7 @@ pub const Forest = struct {
                                                 r.alternatives.len != 0 and !my.file_mutes.ambiguous
                                             else
                                                 !my.file_mutes.unresolved;
-                                            if (report_issue) {
+                                            if (report_issue and !(term.kind == .Wikilink and my.file_mutes.other)) {
                                                 try my.issues.append(my.aa, .{
                                                     .kind = if (resolution) |r| .{ .ambiguous = r } else .unresolved,
                                                     .filepath = my.filepath,
@@ -612,13 +633,13 @@ pub const Forest = struct {
             .amp_tree = &self.amp_tree,
             .alias_terms = alias_terms,
             .reference_index = &reference_index,
-            .reference_mutes = reference_mutes,
+            .issue_mutes = issue_mutes,
             .issues = &self.issues,
         };
         try self.mero_tree.dfsAll(&cb);
     }
 
-    fn createDefs(self: *Self, alias_allocator: std.mem.Allocator, aliases: *std.ArrayList(AliasDeclaration), reference_mutes: []ReferenceMutes) !void {
+    fn createDefs(self: *Self, alias_allocator: std.mem.Allocator, aliases: *std.ArrayList(AliasDeclaration), issue_mutes: []IssueMutes) !void {
         var cb = struct {
             const My = @This();
             const Info = struct {
@@ -648,7 +669,7 @@ pub const Forest = struct {
                 autodef_from_folder: bool = false,
                 autodef_from_file: bool = false,
                 autodef_from_acronym: bool = false,
-                reference_mutes: ReferenceMutes = .{},
+                issue_mutes: IssueMutes = .{},
             };
 
             env: Env,
@@ -658,7 +679,7 @@ pub const Forest = struct {
             arena: std.mem.Allocator,
             alias_allocator: std.mem.Allocator,
             aliases: *std.ArrayList(AliasDeclaration),
-            reference_mutes: []ReferenceMutes,
+            issue_mutes: []IssueMutes,
 
             filepath: []const u8 = &.{},
             is_file_metadata: bool = false,
@@ -755,7 +776,7 @@ pub const Forest = struct {
 
                         // Reacquire the folder info after the recursive metadata traversal.
                         const folder_info = rubr.slc.lastPtrUnsafe(my.info_path.items);
-                        my.reference_mutes[entry.id] = folder_info.reference_mutes;
+                        my.issue_mutes[entry.id] = folder_info.issue_mutes;
                         try my.commitAutodef(folder_info);
                     },
                     .file => {
@@ -1058,9 +1079,11 @@ pub const Forest = struct {
                     }
                 } else if (ap.parts.items.len == 3 and partIs("error", ap, 0) and partIs("mute", ap, 2)) {
                     if (partIs("ambiguous", ap, 1)) {
-                        folder_info.reference_mutes.ambiguous = true;
+                        folder_info.issue_mutes.ambiguous = true;
                     } else if (partIs("unresolved", ap, 1)) {
-                        folder_info.reference_mutes.unresolved = true;
+                        folder_info.issue_mutes.unresolved = true;
+                    } else if (partIs("other", ap, 1)) {
+                        folder_info.issue_mutes.other = true;
                     } else {
                         return error.UnknownConfigurationData;
                     }
@@ -1099,7 +1122,7 @@ pub const Forest = struct {
             .arena = self.analysis_arena.allocator(),
             .alias_allocator = alias_allocator,
             .aliases = aliases,
-            .reference_mutes = reference_mutes,
+            .issue_mutes = issue_mutes,
         };
         defer cb.deinit();
         try self.mero_tree.dfsAll(&cb);
