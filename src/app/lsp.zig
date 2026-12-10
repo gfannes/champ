@@ -162,8 +162,7 @@ pub const Lsp = struct {
                     const src_filename = try uriToPath_(textdoc.uri, &src_filename_buf, aaa, self.env.io);
 
                     // Find definition filename/range corresponding to this src_filename and position
-                    var def_filename: ?[]const u8 = null;
-                    var range = dto.Range{};
+                    var definition: ?amp.Node.Location = null;
                     for (forest.amp_tree.tree.nodes.items, 0..) |entry, id| {
                         const node = entry.data;
                         if (node.name == null)
@@ -178,21 +177,26 @@ pub const Lsp = struct {
                             const pos = location.pos orelse continue;
                             if (pos.row == position.line and (pos.cols.begin <= position.character and position.character <= pos.cols.end)) {
                                 const target = forest.amp_tree.tree.cptr(forest.amp_tree.canonicalId(id));
-                                if (rubr.slc.first(target.locations.items[0..target.def_count])) |def_loc| {
-                                    def_filename = def_loc.path;
-                                    const def_pos = def_loc.pos orelse continue;
-                                    range.start = dto.Position{ .line = @intCast(def_pos.row), .character = @intCast(def_pos.cols.begin) };
-                                    range.end = dto.Position{ .line = @intCast(def_pos.row), .character = @intCast(def_pos.cols.end) };
-                                }
+                                if (rubr.slc.first(target.locations.items[0..target.def_count])) |def_loc|
+                                    definition = def_loc;
                             }
                         }
                     }
 
-                    if (def_filename) |filename| {
-                        std.log.info("Found definition in '{s}'", .{filename});
-                        const uri = try pathToUri_(filename, aaa);
-                        const location = dto.Location{ .uri = uri, .range = range };
-                        try connection.send(location);
+                    if (definition) |location| {
+                        std.log.info("Found definition in '{s}'", .{location.path});
+                        if (folderMetadataId(forest, location.mero_id)) |id| {
+                            const metadata = forest.mero_tree.cptr(id);
+                            try connection.send(try Diagnostics.location(aaa, forest, metadata.filepath, id, .{}));
+                        } else {
+                            const uri = try pathToUri_(location.path, aaa);
+                            const pos = location.pos orelse filex.Pos{};
+                            const range = dto.Range{
+                                .start = .{ .line = @intCast(pos.row), .character = @intCast(pos.cols.begin) },
+                                .end = .{ .line = @intCast(pos.row), .character = @intCast(pos.cols.end) },
+                            };
+                            try connection.send(dto.Location{ .uri = uri, .range = range });
+                        }
                     } else {
                         try connection.send(null);
                     }
@@ -422,10 +426,9 @@ pub const Lsp = struct {
         node: *const amp.Node,
         folder: amp.Node.Location,
     ) !lsp.dto.Location {
-        for (forest.mero_tree.childIds(folder.mero_id)) |child_id| {
-            const child = forest.mero_tree.cptr(child_id);
-            if (child.type == .file and amp.is_folder_metadata_fp(child.filepath))
-                return Diagnostics.location(a, forest, child.filepath, child_id, .{});
+        if (folderMetadataId(forest, folder.mero_id)) |id| {
+            const metadata = forest.mero_tree.cptr(id);
+            return Diagnostics.location(a, forest, metadata.filepath, id, .{});
         }
         for (node.locations.items[1..]) |loc| {
             const source = forest.mero_tree.cptr(loc.mero_id);
@@ -444,6 +447,17 @@ pub const Lsp = struct {
         );
         const report = try self.markdownReport(markdown);
         return Diagnostics.location(a, forest, report, null, .{});
+    }
+
+    fn folderMetadataId(forest: *const mero.Forest, id: mero.Tree.Id) ?mero.Tree.Id {
+        if (forest.mero_tree.cptr(id).type != .folder)
+            return null;
+        for (forest.mero_tree.childIds(id)) |child_id| {
+            const child = forest.mero_tree.cptr(child_id);
+            if (child.type == .file and amp.is_folder_metadata_fp(child.filepath))
+                return child_id;
+        }
+        return null;
     }
 
     fn markdownReport(self: *Self, markdown: []const u8) ![]const u8 {
@@ -607,7 +621,9 @@ pub const Lsp = struct {
         for (forest.amp_tree.tree.cptr(id).locations.items) |location| {
             if (!include_declaration and location.kind != .Reference)
                 continue;
-            const source = forest.mero_tree.cptr(location.mero_id);
+            const metadata_id = folderMetadataId(forest, location.mero_id);
+            const source_id = metadata_id orelse location.mero_id;
+            const source = forest.mero_tree.cptr(source_id);
             if (source.type == .folder) {
                 const key = try std.fmt.allocPrint(a, "{s}\x00{s}", .{ location.path, @tagName(location.kind) });
                 if ((try seen.getOrPut(a, key)).found_existing)
@@ -616,17 +632,18 @@ pub const Lsp = struct {
                 try locations.append(a, .{ .uri = "", .range = .{} });
                 continue;
             }
-            const pos = location.pos orelse blk: {
+            const path = if (metadata_id != null) source.filepath else location.path;
+            const pos = if (metadata_id != null) filex.Pos{} else location.pos orelse blk: {
                 if (source.type != .file)
                     continue;
                 break :blk filex.Pos{};
             };
             const key = try std.fmt.allocPrint(a, "{s}\x00{}:{}:{}", .{
-                location.path, pos.row, pos.cols.begin, pos.cols.end,
+                path, pos.row, pos.cols.begin, pos.cols.end,
             });
             if ((try seen.getOrPut(a, key)).found_existing)
                 continue;
-            try locations.append(a, try Diagnostics.location(a, forest, location.path, location.mero_id, pos));
+            try locations.append(a, try Diagnostics.location(a, forest, path, source_id, pos));
         }
     }
 
