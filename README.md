@@ -26,13 +26,15 @@ Terminal output shows results from lowest to highest priority. Adjacent results 
 
 Use `--edit` with either command to open matching files in Helix. Champ opens each file once, at its first result in query order. For example, `champ plan --edit --number 5 '#'` opens up to five distinct files with explicitly ordered nodes.
 
-Use `--output DIR` to set the export output directory.
+Use `-o FILE` or `--output FILE` with `plan` or `search` to save query results. Both `.md` and `.txt` use the compact Markdown format. A `.naft` file groups `Entry` nodes under `[File](name:...)`, with the source content, one-based line number, and effective date when available. Plan entries include the order, and search entries include the score with `--details`. For example, `champ plan -o plan.naft project`.
+
+Use `--output DIR` with `export` to set the export output directory.
 
 ## Browse the AMP tree
 
 Run `champ ch amp -o tree.html` to write a standalone HTML report with expandable branches and links to dependencies. Use `-o tree.md` for a linked Markdown outline and node sections. With Marksman active in Helix, use `gd` on a link and `Ctrl-o` to return.
 
-Use `-o tree.naft` to save the usual check output to a file. Without `-o`, check output goes to the terminal. The long form is `--open FILE`.
+Use `-o tree.naft` to save the usual check output to a file. Without `-o`, check output goes to the terminal. The long form is `--output FILE`.
 
 ## LSP workspace symbols
 

@@ -27,6 +27,7 @@ pub const Query = struct {
         components: []const u8,
         absolute: bool,
         fuzzy: bool,
+        direct_ancestors_only: bool,
 
         fn distance(self: Mask, path: amp.Path) ?f64 {
             var score: f64 = 0;
@@ -45,6 +46,23 @@ pub const Query = struct {
                 } else return null;
             }
             return score;
+        }
+
+        fn nodeDistance(self: Mask, a: std.mem.Allocator, tree: *const amp.Tree, id: amp.Tree.Id) !?f64 {
+            var path = try tree.ampPath(a, id);
+            defer path.deinit();
+            var best = self.distance(path);
+            if (best == 0)
+                return best;
+            for (tree.path_aliases.items) |alias| {
+                var alternate = (try tree.pathViaAlias(a, id, alias)) orelse continue;
+                defer alternate.deinit();
+                if (self.distance(alternate)) |dist| {
+                    if (best == null or dist < best.?) best = dist;
+                    if (best == 0) break;
+                }
+            }
+            return best;
         }
 
         fn componentDistance(self: Mask, pattern: []const u8, component: amp.Path.Part) ?f64 {
@@ -162,6 +180,7 @@ pub const Query = struct {
                         self.cutoff = date.date;
                     return;
                 }
+                const direct_ancestors_only = input.popChar('^');
                 const fuzzy = input.popChar('~');
                 const absolute = input.popChar(':');
                 const components = input.str();
@@ -170,7 +189,12 @@ pub const Query = struct {
                     if (component.len == 0)
                         return error.InvalidQuery;
                 }
-                break :blk .{ .path = .{ .components = components, .absolute = absolute, .fuzzy = fuzzy } };
+                break :blk .{ .path = .{
+                    .components = components,
+                    .absolute = absolute,
+                    .fuzzy = fuzzy,
+                    .direct_ancestors_only = direct_ancestors_only,
+                } };
             },
         };
         try self.filters.append(self.a, filter);
@@ -276,23 +300,20 @@ pub const Query = struct {
 
     fn distance(self: Self, tree: *const amp.Tree, id: usize, node: amp.Node) !?f64 {
         const meta = node.meta orelse amp.Meta.init(self.a);
-        var path: ?amp.Path = null;
-        defer if (path) |*p| p.deinit();
 
         var score: f64 = 0;
         for (self.filters.items) |filter| {
             switch (filter) {
                 .path => |mask| {
-                    if (path == null)
-                        path = try tree.ampPath(self.a, id);
-                    var best = mask.distance(path.?);
-                    if (best != 0) {
-                        for (tree.path_aliases.items) |alias| {
-                            var alternate = (try tree.pathViaAlias(self.a, id, alias)) orelse continue;
-                            defer alternate.deinit();
-                            if (mask.distance(alternate)) |dist| {
-                                if (best == null or dist < best.?) best = dist;
-                            }
+                    var best = if (mask.direct_ancestors_only) null else try mask.nodeDistance(self.a, tree, id);
+                    const ancestors = if (mask.direct_ancestors_only)
+                        node.ancestors.items[0..node.direct_ancestor_count]
+                    else
+                        node.ancestors.items;
+                    for (ancestors) |ancestor| {
+                        if (best == 0) break;
+                        if (try mask.nodeDistance(self.a, tree, ancestor)) |dist| {
+                            if (best == null or dist < best.?) best = dist;
                         }
                     }
                     score += best orelse return null;

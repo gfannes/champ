@@ -4,7 +4,9 @@ const rubr = @import("../rubr.zig");
 const Env = rubr.Env;
 
 const mero = @import("../mero.zig");
+const amp = @import("../amp.zig");
 const qry = @import("../qry.zig");
+const ReportFormat = @import("../cfg/cli.zig").ReportFormat;
 const file_groups = @import("file_groups.zig");
 
 const Self = @This();
@@ -12,8 +14,13 @@ const Entry = struct {
     filepath: []const u8,
     content: []const u8,
     score: f64,
+    date: ?amp.Date,
     rows: rubr.idx.Range,
     cols: rubr.idx.Range,
+
+    pub fn writeNaftMetadata(self: Entry, out: *std.Io.Writer, details: bool) !void {
+        if (details) try out.print("(score:{})", .{self.score});
+    }
 };
 env: Env,
 forest: *const mero.Forest,
@@ -43,25 +50,43 @@ pub fn call(self: *Self, query_inputs: [][]const u8) !void {
             .filepath = location.path,
             .content = source.content,
             .score = match.score,
+            .date = match.rank.date,
             .rows = source.content_rows,
             .cols = source.content_cols,
         });
     }
 }
 
-pub fn show(self: Self, details: bool, reverse: bool) !void {
+pub fn show(self: Self, out: *std.Io.Writer, details: bool, reverse: bool) !void {
     var groups = try file_groups.collect(Entry, self.env.a, self.all_entries.items);
     defer groups.deinit(self.env.a);
 
     for (0..groups.items.len) |i| {
         const group = groups.items[if (reverse) groups.items.len - 1 - i else i];
-        try self.env.stdout.print("\n{s}\n", .{group.filepath});
+        try out.print("\n{s}\n", .{group.filepath});
         for (0..group.entries.len) |j| {
             const entry = group.entries[if (reverse) group.entries.len - 1 - j else j];
-            try self.env.stdout.print("  {s}", .{entry.content});
+            try out.print("  {s}", .{entry.content});
             if (details)
-                try self.env.stdout.print(" ({}, {s})", .{ entry.score, entry.content });
-            try self.env.stdout.print("\n", .{});
+                try out.print(" ({}, {s})", .{ entry.score, entry.content });
+            try out.print("\n", .{});
         }
     }
+}
+
+pub fn writeReport(self: Self, filename: []const u8, format: ReportFormat, details: bool, reverse: bool) !void {
+    const file = try std.Io.Dir.cwd().createFile(self.env.io, filename, .{});
+    defer file.close(self.env.io);
+    var buffer: [4096]u8 = undefined;
+    var writer = file.writer(self.env.io, &buffer);
+    switch (format) {
+        .md => try self.show(&writer.interface, details, reverse),
+        .naft => {
+            var groups = try file_groups.collect(Entry, self.env.a, self.all_entries.items);
+            defer groups.deinit(self.env.a);
+            try file_groups.writeNaft(Entry, &writer.interface, groups.items, details, reverse);
+        },
+        .html => return error.UnsupportedReportExtension,
+    }
+    try writer.interface.flush();
 }

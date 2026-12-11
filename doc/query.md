@@ -6,7 +6,8 @@ Path and metadata filters must all match. Multiple status selectors are alternat
 
 ## Path
 
-- A Path mask contains elements separated by `:` and matches the node’s own path.
+- A Path mask contains elements separated by `:` and matches the node’s own AMP path or the AMP path of any direct or indirect ancestor. Each mask must match a single path. Different masks in the same query can match different paths.
+- Prefix a mask with `^` to check only direct ancestors. For example, `^:app:malle` matches a direct ancestor whose path starts with `:app:malle`. Put `^` before any other prefix, as in `^~:app:malle`.
 - Matching can be absolute or relative
 	- An absolute Path mask starts with a `:`. The elements must match consecutive components starting at the root. The node’s path can continue beyond the mask.
 	- A relative Path mask starts with a non-`:`. The first element can match somewhere in the middle of an amp.Path and subsequent elements can skip other elements of the amp.Path as well. Matching must be in-order though.

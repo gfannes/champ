@@ -5,6 +5,7 @@ const Env = rubr.Env;
 
 const mero = @import("../mero.zig");
 const qry = @import("../qry.zig");
+const ReportFormat = @import("../cfg/cli.zig").ReportFormat;
 const file_groups = @import("file_groups.zig");
 const amp = @import("../amp.zig");
 
@@ -17,6 +18,10 @@ const Entry = struct {
     active: bool,
     rows: rubr.idx.Range,
     cols: rubr.idx.Range,
+
+    pub fn writeNaftMetadata(self: Entry, out: *std.Io.Writer, _: bool) !void {
+        try out.print("(order:{})", .{self.order});
+    }
 };
 
 env: Env,
@@ -76,7 +81,7 @@ fn style(order: i32, active: bool) rubr.ansi.Style {
     return rubr.ansi.Style{ .fg = .{ .color = color }, .bold = active };
 }
 
-pub fn show(self: Self, all: bool, details: bool, reverse: bool) !void {
+pub fn show(self: Self, out: *std.Io.Writer, color: bool, all: bool, details: bool, reverse: bool) !void {
     // &todo Use `all` to show all tasks
     _ = all;
     _ = details;
@@ -86,14 +91,35 @@ pub fn show(self: Self, all: bool, details: bool, reverse: bool) !void {
         const group = groups[if (reverse) groups.len - 1 - i else i];
         const filename_style = rubr.ansi.Style{ .fg = .{ .color = .White, .intense = true }, .underline = true };
         const reset_style = rubr.ansi.Style{ .reset = true };
-        try self.env.stdout.print("\n{f}{s}{f}\n", .{ filename_style, group.filepath, reset_style });
+        try out.writeByte('\n');
+        if (color) try out.print("{f}", .{filename_style});
+        try out.writeAll(group.filepath);
+        if (color) try out.print("{f}", .{reset_style});
+        try out.writeByte('\n');
 
         for (0..group.entries.len) |j| {
             const entry = group.entries[if (reverse) group.entries.len - 1 - j else j];
-            try self.env.stdout.print("  {f}{s}{f} (&#{}", .{ style(entry.order, entry.active), entry.content, reset_style, entry.order });
+            try out.writeAll("  ");
+            if (color) try out.print("{f}", .{style(entry.order, entry.active)});
+            try out.writeAll(entry.content);
+            if (color) try out.print("{f}", .{reset_style});
+            try out.print(" (&#{}", .{entry.order});
             if (entry.date) |date|
-                try self.env.stdout.print(" {f}", .{date});
-            try self.env.stdout.print(")\n", .{});
+                try out.print(" {f}", .{date});
+            try out.print(")\n", .{});
         }
     }
+}
+
+pub fn writeReport(self: Self, filename: []const u8, format: ReportFormat, all: bool, details: bool, reverse: bool) !void {
+    const file = try std.Io.Dir.cwd().createFile(self.env.io, filename, .{});
+    defer file.close(self.env.io);
+    var buffer: [4096]u8 = undefined;
+    var writer = file.writer(self.env.io, &buffer);
+    switch (format) {
+        .md => try self.show(&writer.interface, false, all, details, reverse),
+        .naft => try file_groups.writeNaft(Entry, &writer.interface, self.segments.items, details, reverse),
+        .html => return error.UnsupportedReportExtension,
+    }
+    try writer.interface.flush();
 }

@@ -133,7 +133,11 @@ pub const App = struct {
                     defer obj.deinit();
 
                     try obj.call(self.cli_args.extra.items);
-                    try obj.show(self.cli_args.details > 0, !self.cli_args.reverse);
+                    if (self.cli_args.report_filename) |filename| {
+                        try obj.writeReport(filename, self.cli_args.report_format, self.cli_args.details > 0, !self.cli_args.reverse);
+                    } else {
+                        try obj.show(self.env.stdout, self.cli_args.details > 0, !self.cli_args.reverse);
+                    }
                     if (self.cli_args.edit)
                         try self.openFiles(obj.all_entries.items);
                 },
@@ -161,7 +165,11 @@ pub const App = struct {
                     defer obj.deinit();
 
                     try obj.call(self.cli_args.max_order, self.cli_args.extra.items);
-                    try obj.show(self.cli_args.all, self.cli_args.details > 0, !self.cli_args.reverse);
+                    if (self.cli_args.report_filename) |filename| {
+                        try obj.writeReport(filename, self.cli_args.report_format, self.cli_args.all, self.cli_args.details > 0, !self.cli_args.reverse);
+                    } else {
+                        try obj.show(self.env.stdout, true, self.cli_args.all, self.cli_args.details > 0, !self.cli_args.reverse);
+                    }
                     if (self.cli_args.edit)
                         try self.openFiles(obj.all_entries.items);
                 },

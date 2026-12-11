@@ -23,3 +23,36 @@ pub fn collect(comptime Entry: type, a: std.mem.Allocator, entries: []const Entr
     }
     return groups;
 }
+
+pub fn writeNaft(comptime Entry: type, out: *std.Io.Writer, groups: []const Group(Entry), details: bool, reverse: bool) !void {
+    for (0..groups.len) |i| {
+        const group = groups[if (reverse) groups.len - 1 - i else i];
+        try out.writeAll("[File](name:");
+        try writeNaftValue(out, group.filepath);
+        try out.writeAll("){\n");
+        for (0..group.entries.len) |j| {
+            const entry = group.entries[if (reverse) group.entries.len - 1 - j else j];
+            try out.writeAll("  [Entry](content:");
+            try writeNaftValue(out, entry.content);
+            try out.print(")(line:{})", .{entry.rows.begin + 1});
+            if (entry.date) |date|
+                try out.print("(date:{f})", .{date});
+            try entry.writeNaftMetadata(out, details);
+            try out.writeByte('\n');
+        }
+        try out.writeAll("}\n");
+    }
+}
+
+fn writeNaftValue(out: *std.Io.Writer, value: []const u8) !void {
+    // Match the bracket escapes used by gubg's NAFT reader.
+    for (value) |byte| {
+        switch (byte) {
+            '(' => try out.writeAll("(<)"),
+            ')' => try out.writeAll("(>)"),
+            '{' => try out.writeAll("{<}"),
+            '}' => try out.writeAll("{>}"),
+            else => try out.writeByte(byte),
+        }
+    }
+}

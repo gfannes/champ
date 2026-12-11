@@ -44,3 +44,9 @@ Wikilink references use slashes between path parts, as in `[[project/report]]`. 
 - `TaskA is part of &b`
 ## Is used by
 - `TaskA is used by &b&`
+
+## Direct and indirect ancestors
+
+A direct ancestor is an AMP node one link away. Champ adds direct links from the immediate parent in the AMP path tree, from enclosing AMP nodes in the source structure, and from resolved dependency references. For example, `:app:malle` is a direct ancestor of `:app:malle:deploy`. If `deploy` contains a resolved `&:release` reference, `:release` is also a direct ancestor. The trailing `&` reverses the direction of the link.
+
+During dependency aggregation, Champ follows these links transitively. An indirect ancestor is reached through at least one intermediate node and has no direct link to the starting node. For example, `deploy` reaches `:app` through `:app:malle`. If `deploy` also links directly to `:app`, Champ records `:app` once as a direct ancestor.

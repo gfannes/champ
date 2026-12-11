@@ -12,7 +12,7 @@ const Error = error{
     ExpectedOrder,
     EditRequiresCheckPlanOrSearch,
     ExpectedReportFilename,
-    OpenRequiresCheck,
+    OutputRequiresCheckPlanSearchOrExport,
     UnsupportedReportExtension,
 };
 
@@ -80,19 +80,16 @@ pub const Args = struct {
             } else if (arg.is("-g", "--grove")) {
                 if (self.args.pop()) |x|
                     try self.groves.append(self.env.aa, x.arg);
-            } else if (arg.is("-o", "--open")) {
+            } else if (arg.is("-o", "--output")) {
                 const filename = (self.args.pop() orelse return error.ExpectedReportFilename).arg;
                 if (std.mem.startsWith(u8, filename, "-"))
                     return error.ExpectedReportFilename;
-                self.report_filename = filename;
+                self.output = filename;
             } else if (arg.is("-e", "--edit")) {
                 self.edit = true;
             } else if (arg.is("-n", "--number")) {
                 const count = self.args.pop() orelse return error.ExpectedNumber;
                 self.number = try count.as(usize);
-            } else if (arg.is("--output", "--output")) {
-                if (self.args.pop()) |x|
-                    self.output = x.arg;
             } else if (arg.is("-l", "--log")) {
                 if (self.args.pop()) |x|
                     self.logfile = x.arg;
@@ -145,12 +142,22 @@ pub const Args = struct {
         }
         if (self.edit and self.mode != .Check and self.mode != .Plan and self.mode != .Search)
             return error.EditRequiresCheckPlanOrSearch;
-        if (self.report_filename) |filename| {
-            if (self.mode != .Check) return error.OpenRequiresCheck;
-            const extension = std.fs.path.extension(filename);
-            if (extension.len == 0) return error.UnsupportedReportExtension;
-            self.report_format = std.meta.stringToEnum(ReportFormat, extension[1..]) orelse
-                return error.UnsupportedReportExtension;
+        if (self.output) |filename| {
+            switch (self.mode orelse return error.OutputRequiresCheckPlanSearchOrExport) {
+                .Export => {},
+                .Check, .Plan, .Search => |mode| {
+                    const extension = std.fs.path.extension(filename);
+                    if (extension.len == 0) return error.UnsupportedReportExtension;
+                    const format = if (mode != .Check and std.mem.eql(u8, extension, ".txt"))
+                        .md
+                    else
+                        std.meta.stringToEnum(ReportFormat, extension[1..]) orelse return error.UnsupportedReportExtension;
+                    if (mode != .Check and format == .html) return error.UnsupportedReportExtension;
+                    self.report_filename = filename;
+                    self.report_format = format;
+                },
+                else => return error.OutputRequiresCheckPlanSearchOrExport,
+            }
         }
     }
 
@@ -187,9 +194,9 @@ pub const Args = struct {
             "    -P  --parse          Parse\n" ++
             "    -O  --max-order      Maximum order to show\n" ++
             "    -e  --edit           Open check issues or matching plan/search files in Helix\n" ++
-            "    -o  --open    FILE   Write check output to .naft, .md, or .html\n" ++
+            "    -o  --output FILE    Write results to FILE (plan/search: .md/.txt/.naft, check: .naft/.md/.html)\n" ++
             "    -n  --number COUNT   Limit the number of issues or files opened\n" ++
-            "        --output DIR     Output directory for export\n" ++
+            "    -o  --output DIR     Output directory for export\n" ++
             "    -r  --reverse        Show highest-priority results first\n" ++
             "    -a  --all        Show all\n" ++
             "    -d  --details        Details, more than one can be specified\n" ++
@@ -207,7 +214,7 @@ pub const Args = struct {
             "    . * / ? ! > < -     Todo, Go, WIP, Question, Blocked, Forward, Planned, Canceled\n" ++
             "    [x] [i] [@]         Done, Info, Assigned\n" ++
             "    ~                   Nodes without a status\n" ++
-            "    [~][:]PATH          Path mask, optionally fuzzy (~) or absolute (:)\n" ++
+            "    [^][~][:]PATH       Path mask, optionally direct-ancestor-only (^), fuzzy (~), or absolute (:)\n" ++
             "    #ORDER =WBS @WORKER $COST DATE\n" ++
             "Developed by Geert Fannes\n";
         return msg;
