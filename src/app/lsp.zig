@@ -289,11 +289,21 @@ pub const Lsp = struct {
                     const src_filename = try uriToPath_(textdoc.uri, &src_filename_buf, aaa, self.env.io);
 
                     const include_declaration = if (params.context) |context| context.includeDeclaration orelse true else true;
-                    var folders: std.ArrayList(FolderReference) = .empty;
-                    const locations = try findReferences(aaa, forest, src_filename, position, include_declaration, &folders);
-                    if (locations) |items|
-                        try self.fillFolderReferences(aaa, items, folders.items);
-                    try connection.send(locations);
+                    const references = try findReferences(aaa, forest, src_filename, position, include_declaration);
+                    if (references) |items| {
+                        std.sort.block(RankedReference, items, {}, RankedReference.lessThan);
+                        const locations = try aaa.alloc(dto.Location, items.len);
+                        var folders: std.ArrayList(FolderReference) = .empty;
+                        for (items, 0..) |item, index| {
+                            locations[index] = item.target;
+                            if (item.folder) |folder|
+                                try folders.append(aaa, .{ .index = index, .location = folder });
+                        }
+                        try self.fillFolderReferences(aaa, locations, folders.items);
+                        try connection.send(locations);
+                    } else {
+                        try connection.send(null);
+                    }
                 } else if (request.is("textDocument/documentSymbol")) {
                     const params = request.params orelse return error.ExpectedParams;
                     const textdoc = params.textDocument orelse return error.ExpectedTextDocument;
@@ -488,6 +498,19 @@ pub const Lsp = struct {
         return path;
     }
 
+    const RankedReference = struct {
+        target: lsp.dto.Location = .{ .uri = "", .range = .{} },
+        folder: ?amp.Node.Location = null,
+        is_reference: bool,
+        rank: qry.Query.Rank,
+
+        fn lessThan(_: void, a: RankedReference, b: RankedReference) bool {
+            if (a.is_reference != b.is_reference)
+                return !a.is_reference;
+            return a.rank.compare(b.rank) == .lt;
+        }
+    };
+
     const FolderReference = struct {
         index: usize,
         location: amp.Node.Location,
@@ -524,9 +547,8 @@ pub const Lsp = struct {
         filename: []const u8,
         position: lsp.dto.Position,
         include_declaration: bool,
-        folders: *std.ArrayList(FolderReference),
-    ) !?[]lsp.dto.Location {
-        var locations: std.ArrayList(lsp.dto.Location) = .empty;
+    ) !?[]RankedReference {
+        var locations: std.ArrayList(RankedReference) = .empty;
         var seen: std.StringHashMapUnmanaged(void) = .empty;
         for (forest.issues.items) |issue| {
             if (issue.kind != .ambiguous or issue.pos.row != position.line or
@@ -537,9 +559,9 @@ pub const Lsp = struct {
                 continue;
 
             const resolution = issue.kind.ambiguous;
-            try appendReferences(a, forest, resolution.id, include_declaration, &seen, &locations, folders);
+            try appendReferences(a, forest, resolution.id, include_declaration, &seen, &locations);
             for (resolution.alternatives) |id|
-                try appendReferences(a, forest, id, include_declaration, &seen, &locations, folders);
+                try appendReferences(a, forest, id, include_declaration, &seen, &locations);
             return locations.items;
         }
 
@@ -572,7 +594,7 @@ pub const Lsp = struct {
         else
             null;
         const node_id = file_node orelse indexed_node orelse return null;
-        try appendReferences(a, forest, forest.amp_tree.canonicalId(node_id), include_declaration, &seen, &locations, folders);
+        try appendReferences(a, forest, forest.amp_tree.canonicalId(node_id), include_declaration, &seen, &locations);
         return locations.items;
     }
 
@@ -616,8 +638,7 @@ pub const Lsp = struct {
         id: amp.Tree.Id,
         include_declaration: bool,
         seen: *std.StringHashMapUnmanaged(void),
-        locations: *std.ArrayList(lsp.dto.Location),
-        folders: *std.ArrayList(FolderReference),
+        locations: *std.ArrayList(RankedReference),
     ) !void {
         for (forest.amp_tree.tree.cptr(id).locations.items) |location| {
             if (!include_declaration and location.kind != .Reference)
@@ -629,8 +650,11 @@ pub const Lsp = struct {
                 const key = try std.fmt.allocPrint(a, "{s}\x00{s}", .{ location.path, @tagName(location.kind) });
                 if ((try seen.getOrPut(a, key)).found_existing)
                     continue;
-                try folders.append(a, .{ .index = locations.items.len, .location = location });
-                try locations.append(a, .{ .uri = "", .range = .{} });
+                try locations.append(a, .{
+                    .folder = location,
+                    .is_reference = location.kind == .Reference,
+                    .rank = try referenceRank(forest, id, location),
+                });
                 continue;
             }
             const path = if (metadata_id != null) source.filepath else location.path;
@@ -644,8 +668,27 @@ pub const Lsp = struct {
             });
             if ((try seen.getOrPut(a, key)).found_existing)
                 continue;
-            try locations.append(a, try Diagnostics.location(a, forest, path, source_id, pos));
+            try locations.append(a, .{
+                .target = try Diagnostics.location(a, forest, path, source_id, pos),
+                .is_reference = location.kind == .Reference,
+                .rank = try referenceRank(forest, id, location),
+            });
         }
+    }
+
+    fn referenceRank(forest: *const mero.Forest, id: amp.Tree.Id, location: amp.Node.Location) !qry.Query.Rank {
+        const tree = &forest.amp_tree;
+        if (location.kind != .Reference)
+            return .forNode(tree, tree.tree.cptr(id).*);
+
+        var source_id: ?mero.Tree.Id = location.mero_id;
+        while (source_id) |current| {
+            const source = forest.mero_tree.cptr(current);
+            if (source.amp_node) |node_id|
+                return .forNode(tree, tree.tree.cptr(tree.canonicalId(node_id)).*);
+            source_id = if (try forest.mero_tree.parent(current)) |parent| parent.id else null;
+        }
+        return .{};
     }
 
     // Converts a URI with format 'file:///home/geertf/a%20b.md' into '/home/geertf/a b.md'

@@ -41,6 +41,8 @@ The navigation keys above follow [Helix’s default Goto keymap](https://docs.he
 
 At line 1, column 1, `gr` can use the file-level AMP definition, including a definition derived from the filename. File-level results open at line 1, column 1. Folder-level results each jump to their own entry in a shared temporary Markdown report with links to the original folders. Champ removes the report when the server exits. An AMP path under the cursor takes precedence. For ordinary lookups, a reference token takes precedence over an overlapping enclosing node. Ambiguous references still use the first tied candidate for dependency aggregation, even though `gr` displays references for all of them.
 
+Go to References shows definitions first when requested. Within definitions and within references, Champ uses the [Plan ranking](query.md#result-order), with the highest priority first. Each reference is ranked by its enclosing AMP node. Equal ranks keep their index order.
+
 Declaration, implementation, and type definition are plan shortcuts. They read query parts from the `.extra` array in `~/.config/champ/fui.zon` on each request. When that setting is absent, they run the default plan query. For example, the following limits all three shortcuts to Todo and WIP nodes under the `project` path component.
 
 ```zon
