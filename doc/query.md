@@ -2,7 +2,7 @@
 
 A query language is used to filter the amp.Nodes. A query consists of different parts, typically provided via CLI or LSP arguments. Each such part can either refer to the Path of an amp.Node, or its Metadata.
 
-Path and metadata filters must all match. Status selectors are alternatives when you supply more than one.
+Path and metadata filters must all match. Multiple status selectors are alternatives, and multiple worker selectors are alternatives.
 
 ## Path
 
@@ -39,9 +39,17 @@ A query includes Todo, WIP, Go, Question, and Blocked nodes by default. Explicit
 	- Without actual wbs, only amp.Nodes with a self-Wbs are retained
 	- When a wbs is specified, only amp.Nodes with a self.Wbs >= the wbs are retained
 ### Worker
-- A query part that starts with a `@` filters on Worker Metadata.
-	- Without actual worker, only amp.Nodes with a self-Worker are retained
-	- When a worker is specified, only amp.Nodes that specify that worker are retained
+Without a worker selector, a query includes unassigned nodes and nodes assigned to the configured `default_worker`, directly or through inheritance. If no default worker is configured, only unassigned nodes match.
+
+| Selector | Matches nodes with |
+| --- | --- |
+| `@` | Any direct or inherited worker assignment |
+| `@<worker>` | A direct or inherited assignment to the named worker |
+| `@@` | Any direct worker assignment |
+| `@@<worker>` | A direct assignment to the named worker |
+
+A node matches when it satisfies any worker selector. For example, `@alice @@bob` matches nodes assigned to Alice directly or through inheritance, or assigned directly to Bob.
+
 ### Date
 - A query part that has the Date format filters on Date Metadata.
 	- Nodes dated on or before that date and undated nodes are retained

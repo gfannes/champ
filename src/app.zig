@@ -128,6 +128,7 @@ pub const App = struct {
                     var obj = Search{
                         .env = self.env,
                         .forest = forest,
+                        .default_worker = self.config.default_worker,
                     };
                     defer obj.deinit();
 
@@ -155,6 +156,7 @@ pub const App = struct {
                     var obj = Plan{
                         .env = self.env,
                         .forest = forest,
+                        .default_worker = self.config.default_worker,
                     };
                     defer obj.deinit();
 

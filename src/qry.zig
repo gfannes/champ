@@ -17,8 +17,11 @@ pub const Query = struct {
         path: Mask,
         order: ?i32,
         wbs: ?amp.Wbs,
-        worker: []const u8,
         cost: ?u32,
+    };
+    const WorkerFilter = struct {
+        name: []const u8,
+        direct: bool,
     };
     const Mask = struct {
         components: []const u8,
@@ -103,17 +106,20 @@ pub const Query = struct {
 
     a: std.mem.Allocator,
     today: rubr.datex.Date,
+    default_worker: ?[]const u8,
     cutoff: ?rubr.datex.Date = null,
     filters: std.ArrayList(Filter) = .empty,
+    worker_filters: std.ArrayList(WorkerFilter) = .empty,
     statuses: Statuses = .{},
     statusless: bool = false,
 
-    pub fn init(a: std.mem.Allocator, today: rubr.datex.Date) Self {
-        return .{ .a = a, .today = today };
+    pub fn init(a: std.mem.Allocator, today: rubr.datex.Date, default_worker: ?[]const u8) Self {
+        return .{ .a = a, .today = today, .default_worker = default_worker };
     }
 
     pub fn deinit(self: *Self) void {
         self.filters.deinit(self.a);
+        self.worker_filters.deinit(self.a);
     }
 
     pub fn setup(self: *Self, part: []const u8) !void {
@@ -139,10 +145,15 @@ pub const Query = struct {
         }
 
         const value = part[1..];
+        if (part[0] == '@') {
+            const direct = std.mem.startsWith(u8, value, "@");
+            try self.worker_filters.append(self.a, .{ .name = if (direct) value[1..] else value, .direct = direct });
+            return;
+        }
+
         const filter: Filter = switch (part[0]) {
             '#' => .{ .order = if (value.len == 0) null else std.fmt.parseInt(i32, value, 10) catch return error.InvalidQuery },
             '$' => .{ .cost = if (value.len == 0) null else (amp.Cost.parse(value) orelse return error.InvalidQuery).value },
-            '@' => .{ .worker = value },
             '=' => .{ .wbs = if (value.len == 0) null else try parseWbs(value) },
             else => blk: {
                 var input: rubr.strng.Strange = .{ .content = part };
@@ -228,6 +239,8 @@ pub const Query = struct {
                     continue;
             }
 
+            if (!self.matchesWorkers(node))
+                continue;
             const score = (try self.distance(tree, id, node)) orelse continue;
             try matches.append(self.a, .{
                 .id = id,
@@ -237,6 +250,28 @@ pub const Query = struct {
         }
         std.sort.block(Match, matches.items, {}, Match.lessThan);
         return matches;
+    }
+
+    fn matchesWorkers(self: Self, node: amp.Node) bool {
+        const meta = node.meta orelse return self.worker_filters.items.len == 0;
+        const workers = meta.workers.items;
+        if (self.worker_filters.items.len == 0) {
+            if (workers.len == 0)
+                return true;
+            const default_worker = self.default_worker orelse return false;
+            return meta.hasWorker(.{ .name = default_worker });
+        }
+
+        for (self.worker_filters.items) |filter| {
+            const assignments = if (filter.direct) workers[0..node.self_worker_count] else workers;
+            if (filter.name.len == 0 and assignments.len > 0)
+                return true;
+            for (assignments) |assignment| {
+                if (std.mem.eql(u8, assignment.name, filter.name))
+                    return true;
+            }
+        }
+        return false;
     }
 
     fn distance(self: Self, tree: *const amp.Tree, id: usize, node: amp.Node) !?f64 {
@@ -274,17 +309,6 @@ pub const Query = struct {
                     if (minimum) |value| {
                         if (wbs.compare(value) == .lt)
                             return null;
-                    }
-                },
-                .worker => |worker| {
-                    const workers = meta.workers.items[0..node.self_worker_count];
-                    if (workers.len == 0)
-                        return null;
-                    if (worker.len != 0) {
-                        for (workers) |assignment| {
-                            if (std.mem.eql(u8, assignment.name, worker))
-                                break;
-                        } else return null;
                     }
                 },
                 .cost => |minimum| {

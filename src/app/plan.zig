@@ -21,6 +21,7 @@ const Entry = struct {
 
 env: Env,
 forest: *const mero.Forest,
+default_worker: ?[]const u8,
 
 segments: std.ArrayList(file_groups.Group(Entry)) = .empty,
 all_entries: std.ArrayList(Entry) = .empty,
@@ -31,7 +32,7 @@ pub fn deinit(self: *Self) void {
 }
 
 pub fn call(self: *Self, max_order: i32, query_inputs: []const []const u8) !void {
-    var query: qry.Query = .init(self.env.a, try rubr.datex.Date.today(self.env.io));
+    var query: qry.Query = .init(self.env.a, try rubr.datex.Date.today(self.env.io), self.default_worker);
     defer query.deinit();
 
     for (query_inputs) |query_input|

@@ -223,6 +223,7 @@ pub const Lsp = struct {
                     var plan = Plan{
                         .env = self.env,
                         .forest = forest,
+                        .default_worker = config.default_worker,
                     };
                     defer plan.deinit();
 
@@ -364,7 +365,7 @@ pub const Lsp = struct {
                     defer aa_.deinit();
                     const aa = aa_.allocator();
 
-                    var q: qry.Query = .init(aa, try rubr.datex.Date.today(self.env.io));
+                    var q: qry.Query = .init(aa, try rubr.datex.Date.today(self.env.io), config.default_worker);
                     defer q.deinit();
                     q.setupText(query) catch |err| switch (err) {
                         error.InvalidQuery => {
