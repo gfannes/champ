@@ -210,9 +210,10 @@ pub const Args = struct {
             "    wbs                  Work breakdown structure\n" ++
             "    test                 Test\n" ++
             "  Query:\n" ++
-            "    Default statuses    Todo, WIP, Go, Question, Blocked\n" ++
-            "    . * / ? ! > < -     Todo, Go, WIP, Question, Blocked, Forward, Planned, Canceled\n" ++
+            "    Default             Include nodes with and without a status\n" ++
+            "    \\ * / ? ! > < -     Todo, Go, WIP, Question, Blocked, Forward, Planned, Canceled\n" ++
             "    [x] [i] [@]         Done, Info, Assigned\n" ++
+            "    .                   Nodes with any status\n" ++
             "    ~                   Nodes without a status\n" ++
             "    [^][~][:]PATH       Path mask, optionally direct-ancestor-only (^), fuzzy (~), or absolute (:)\n" ++
             "    #ORDER =WBS @WORKER $COST DATE\n" ++

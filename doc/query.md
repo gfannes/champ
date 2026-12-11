@@ -16,11 +16,11 @@ Path and metadata filters must all match. Multiple status selectors are alternat
 ## Metadata
 
 ### Status
-A query includes Todo, WIP, Go, Question, and Blocked nodes by default. Explicit status selectors replace that default. A standalone `~` selects nodes without status metadata.
+Without a status selector, the query includes nodes with and without status metadata. Explicit selectors match any of the selected statuses. Use `.` for any present status and a standalone `~` for nodes without status metadata. To pass a literal backslash to a shell, quote it, as in `champ plan '\'`.
 
 | Status | Selectors |
 | --- | --- |
-| Todo | `.`, `[ ]` |
+| Todo | `\`, `[ ]` |
 | Go | `*`, `[*]` |
 | WIP | `/`, `[/]` |
 | Question | `?`, `[?]` |

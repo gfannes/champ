@@ -20,10 +20,10 @@ Type the query directly into `Space S`, separating parts with spaces.
 | --- | --- |
 | `project #10` | A path containing the component `project` and an explicitly declared order of at least 10. |
 | `~ yamaha` | Statusless nodes whose path contains the component `yamaha`. |
-| `~ymaha` | A fuzzy path match using the default statuses. |
+| `~ymaha` | A fuzzy path match across all statuses, including statusless nodes. |
 | `[ ] @lander $1d5h` | Todo nodes assigned directly to Lander with a cost of at least 13 hours. |
 
-Without an explicit status selector, the picker includes Todo, WIP, Go, Question, and Blocked. A standalone `~` selects nodes without a status. Dates and ranking follow the [query rules](query.md#result-order). The server returns at most `lsp.max_array_size` results, which defaults to 100.
+Without an explicit status selector, the picker includes nodes with and without a status. Use `.` for any present status, a standalone `~` for statusless nodes, or `\` for Todo. Dates and ranking follow the [query rules](query.md#result-order). The server returns at most `lsp.max_array_size` results, which defaults to 100.
 
 File-level matches can jump to the beginning of a file. For a folder match, Champ first tries the folder’s `&.md`, then another file location recorded for that node. If neither exists, Champ creates a temporary Markdown page with the original folder path. Champ removes these pages when the server exits. Helix’s **Path** column reflects the destination it will actually open.
 
@@ -47,7 +47,7 @@ Declaration, implementation, and type definition are plan shortcuts. They read q
 
 ```zon
 .{
-    .extra = .{ "./", "project" },
+    .extra = .{ "\\/", "project" },
 }
 ```
 

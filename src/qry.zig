@@ -6,13 +6,6 @@ const amp = @import("amp.zig");
 pub const Query = struct {
     const Self = @This();
     const Statuses = std.EnumSet(amp.Status.Kind);
-    const default_statuses: Statuses = .init(.{
-        .Todo = true,
-        .Wip = true,
-        .Go = true,
-        .Question = true,
-        .Blocked = true,
-    });
     const Filter = union(enum) {
         path: Mask,
         order: ?i32,
@@ -147,16 +140,16 @@ pub const Query = struct {
             self.statusless = true;
             return;
         }
-        if (part[0] == '[' or std.mem.indexOfScalar(u8, ".*/?!><-", part[0]) != null) {
+        if (part[0] == '[' or std.mem.indexOfScalar(u8, ".\\*/?!><-", part[0]) != null) {
             if (part[0] == '[') {
                 if (part.len != 3 or part[2] != ']')
                     return error.InvalidQuery;
-                self.statuses.insert(statusSymbol(part[1]) orelse return error.InvalidQuery);
+                try self.addStatus(part[1]);
             } else {
                 for (part) |symbol| {
-                    if (std.mem.indexOfScalar(u8, ".*/?!><-", symbol) == null)
+                    if (std.mem.indexOfScalar(u8, ".\\*/?!><-", symbol) == null)
                         return error.InvalidQuery;
-                    self.statuses.insert(statusSymbol(symbol) orelse unreachable);
+                    try self.addStatus(symbol);
                 }
             }
             return;
@@ -214,9 +207,17 @@ pub const Query = struct {
         }
     }
 
+    fn addStatus(self: *Self, symbol: u8) !void {
+        if (symbol == '.') {
+            self.statuses = .full;
+            return;
+        }
+        self.statuses.insert(statusSymbol(symbol) orelse return error.InvalidQuery);
+    }
+
     fn statusSymbol(symbol: u8) ?amp.Status.Kind {
         return switch (symbol) {
-            '.', ' ' => .Todo,
+            '\\', ' ' => .Todo,
             '*' => .Go,
             '/' => .Wip,
             'x' => .Done,
@@ -242,20 +243,18 @@ pub const Query = struct {
     pub fn collect(self: Self, tree: *const amp.Tree, max_order: i32) !std.ArrayList(Match) {
         var matches: std.ArrayList(Match) = .empty;
         errdefer matches.deinit(self.a);
-        const statuses = if (self.statuses.count() == 0) default_statuses else self.statuses;
+        const filter_status = self.statusless or self.statuses.count() != 0;
 
         for (tree.tree.nodes.items, 0..) |entry, id| {
             const node = entry.data;
             if (node.locations.items.len == 0 or node.order() > max_order)
                 continue;
             const status = if (node.meta) |meta| meta.status else null;
-            if (self.statusless) {
-                if (status != null or self.statuses.count() != 0)
+            if (filter_status) {
+                const matches_status = if (status) |present| self.statuses.contains(present.kind) else self.statusless;
+                if (!matches_status)
                     continue;
-            } else if (status) |present| {
-                if (!statuses.contains(present.kind))
-                    continue;
-            } else continue;
+            }
 
             const cutoff = self.cutoff orelse self.today;
             if (node.date_min) |date| {
