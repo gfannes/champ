@@ -298,3 +298,7 @@ pub const App = struct {
         return forest;
     }
 };
+
+test {
+    _ = Plan;
+}

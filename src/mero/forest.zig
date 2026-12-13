@@ -12,6 +12,25 @@ const Env = rubr.Env;
 const walker = rubr.walker;
 const strings = rubr.strings;
 
+fn fileStemName(stem: []const u8) []const u8 {
+    var digits: usize = 0;
+    while (digits < stem.len and std.ascii.isDigit(stem[digits])) : (digits += 1) {}
+    if (digits == 0 or digits + 1 >= stem.len or stem[digits] != '-') return stem;
+
+    // Daily notes must keep their year so different years do not share metadata.
+    if (digits == 4) {
+        var input: rubr.strng.Strange = .{ .content = stem };
+        if (amp.Date.parse(&input, .{ .allow_yyyy = false }) != null) return stem;
+    }
+    return stem[digits + 1 ..];
+}
+
+test "file autodef keeps dated notes distinct and strips numeric task prefixes" {
+    try std.testing.expectEqualStrings("2025-04-01", fileStemName("2025-04-01"));
+    try std.testing.expectEqualStrings("2027-04-01", fileStemName("2027-04-01"));
+    try std.testing.expectEqualStrings("task", fileStemName("2027-task"));
+}
+
 pub const Error = error{
     ExpectedOffsets,
     OnlyOneDefAllowed,
@@ -1100,11 +1119,7 @@ pub const Forest = struct {
                 }
                 if (!info.autodef_from_file) return null;
 
-                var digits: usize = 0;
-                while (digits < stem.len and std.ascii.isDigit(stem[digits])) : (digits += 1) {}
-                if (digits > 0 and digits + 1 < stem.len and stem[digits] == '-')
-                    return stem[digits + 1 ..];
-                return stem;
+                return fileStemName(stem);
             }
 
             fn trailingParenthesizedName(stem: []const u8) ?[]const u8 {

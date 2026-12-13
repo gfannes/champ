@@ -42,6 +42,7 @@ pub fn call(self: *Self, max_order: i32, query_inputs: []const []const u8) !void
 
     for (query_inputs) |query_input|
         try query.setup(query_input);
+    applyDefaultStatuses(&query);
 
     var matches = try query.collect(&self.forest.amp_tree, max_order);
     defer matches.deinit(self.env.a);
@@ -62,6 +63,36 @@ pub fn call(self: *Self, max_order: i32, query_inputs: []const []const u8) !void
     }
 
     self.segments = try file_groups.collect(Entry, self.env.a, self.all_entries.items);
+}
+
+fn applyDefaultStatuses(query: *qry.Query) void {
+    if (query.statusless or query.statuses.count() != 0) return;
+    query.statuses = .init(.{
+        .Todo = true,
+        .Go = true,
+        .Wip = true,
+        .Question = true,
+        .Blocked = true,
+    });
+}
+
+test "plan defaults apply only without an explicit status filter" {
+    for ([_][]const u8{ "", "[x]", "~", "." }) |filter| {
+        var query: qry.Query = .init(std.testing.allocator, .fromEpochDays(0), null);
+        defer query.deinit();
+        try query.setup("pers");
+        try query.setup(filter);
+        const explicit = query.statuses;
+        applyDefaultStatuses(&query);
+        if (filter.len == 0) {
+            try std.testing.expectEqual(5, query.statuses.count());
+            for ([_]amp.Status.Kind{ .Todo, .Go, .Wip, .Question, .Blocked }) |kind|
+                try std.testing.expect(query.statuses.contains(kind));
+        } else {
+            try std.testing.expect(query.statuses.eql(explicit));
+            try std.testing.expectEqual(filter[0] == '~', query.statusless);
+        }
+    }
 }
 
 fn style(order: i32, active: bool) rubr.ansi.Style {

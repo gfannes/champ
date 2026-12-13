@@ -210,7 +210,8 @@ pub const Args = struct {
             "    wbs                  Work breakdown structure\n" ++
             "    test                 Test\n" ++
             "  Query:\n" ++
-            "    Default             Include nodes with and without a status\n" ++
+            "    Plan default        Todo, Go, WIP, Question, Blocked\n" ++
+            "    Search default      Include nodes with and without a status\n" ++
             "    \\ * / ? ! > < -     Todo, Go, WIP, Question, Blocked, Forward, Planned, Canceled\n" ++
             "    [x] [i] [@]         Done, Info, Assigned\n" ++
             "    .                   Nodes with any status\n" ++
