@@ -86,7 +86,8 @@ Outcome: agents receive a small entry point with task-specific reading routes in
 - [/] Create repository `AGENTS.md`.
   - Provide orientation and reading routes for editing AMP, using champ, and changing champ itself.
   - [x] Create bootstrap `AGENTS.md`
-  - [ ] Review and finalize `AGENTS.md` when most of the work items are done
+  - [ ] Review and finalize `AGENTS.md`.
+    - Incorporate the documentation rework and pilot feedback before closing the epic.
 - [ ] Add agent working rules.
   - Preserve identifiers and references; follow local conventions.
   - Distinguish proposals from current behavior and seek approval before executing planned work.
