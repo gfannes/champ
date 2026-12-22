@@ -11,7 +11,7 @@ Goal: create a plan for the day
 		- Push other items into meronomy and check their prio
 		- Reorder large items
 		- Expand the first few items to make them actionable
-	- Update `.config/champ/fui.zig` to `log:day`
+	- Update `.extra` in `~/.config/champ/fui.zon` to select `log:day`
 	- Review/update status
 	- Handle quick items
 	- Push unfinished items into the project meronomy

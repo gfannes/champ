@@ -14,9 +14,9 @@ This is a bootstrap guide, not the complete protocol specification. It does not 
 ## Start here
 
 - Read the work item's context, open questions, WBS, and acceptance criteria before acting.
-- Read [AMP syntax](doc/syntax.md) before changing definitions, aliases, workers, or relationships.
-- Read [champ queries](doc/query.md) and the [README](README.md) before discovering or validating work with champ.
-- Read [LSP documentation](doc/lsp.md) when working on editor integration.
+- Read [AMP syntax and interpretation](doc/amp/syntax/&.md) before changing annotations; follow its topic links for definitions, storage/scope, relationships, and metadata aggregation.
+- Read [champ queries](doc/champ/query.md), [configuration](doc/champ/config.md), and the [README](README.md) before discovering or validating work with champ.
+- Read [LSP documentation](doc/champ/lsp.md) when working on editor integration.
 - Read the [AI integration context](wbs/epic/ai/&.md) and [onboarding roadmap](wbs/epic/ai/onboard.md). Recorded tasks are not evidence of completed capabilities; check their status and validation.
 
 Documentation review is still in progress; retained reference material may contain outdated claims. Loose proposals and older notes belong in `misc/`; in particular, `misc/priority.md` is a proposal, not the implemented ranking algorithm. Do not treat historical material in `wbs/` as a current AMP specification. When behavior is unclear, check the relevant implementation and tests, and report discrepancies rather than inventing rules:
@@ -25,7 +25,7 @@ Documentation review is still in progress; retained reference material may conta
 - `src/mero/forest.zig`: source structure, file/folder scope, and reference resolution.
 - `src/qry.zig`, `src/app/plan.zig`, and `src/cfg/`: query behavior and configuration.
 
-The planned `doc/amp/` and `doc/champ/` split has not been performed. Update these reading routes when documents move; avoid duplicating a full specification here.
+AMP reference topics live in `doc/amp/syntax/`; champ reference topics live in `doc/champ/`. Keep these reading routes current when documents move; avoid duplicating a full specification here.
 
 ## Repository folder use
 
@@ -33,7 +33,7 @@ The planned `doc/amp/` and `doc/champ/` split has not been performed. Update the
 - `doc/process/` collects documented processes as small checklists for specific situations, including personal workflow conventions. These are usage guidance, not AMP specification rules or champ behavior; loose workflow ideas still belong in `misc/`.
 - `wbs/` is for work under development with a clear work breakdown approach. Most AMP WBS metadata (`&=<wbs>`) is expected here, but it is not forbidden elsewhere.
 - `misc/` is for loose ideas, proposals, exploratory or historical notes, and workflow material that is not current documentation or structured development work. Do not treat it as an authoritative specification.
-- AMP documentation covers storage and interpretation, including filesystem-to-node mapping, autodef, and file/folder scope. Champ documentation covers CLI behavior, the query language, LSP, and grove configuration. The planned homes are `doc/amp/` and `doc/champ/`.
+- AMP documentation covers storage and interpretation, including filesystem-to-node mapping, autodef, and file/folder scope. Champ documentation covers CLI behavior, the query language, LSP, and grove configuration. Their homes are `doc/amp/syntax/` and `doc/champ/`.
 - Apply these conventions to new and touched material; do not reorganize unrelated content without approval. Existing folder contents have not yet been fully reviewed.
 
 ## AMP essentials
@@ -47,7 +47,7 @@ The planned `doc/amp/` and `doc/champ/` split has not been performed. Update the
 - Use WBS annotations such as `&=epic` and `&=story` for structured work items. Omit `&=task` on one-line task bullets; their status marker is sufficient for the authoring convention. Do not assume these bullets match WBS-filtered queries without checking champ's semantics.
 - `&#10` supplies order; `&@name` assigns a worker; `&$1d5h` supplies estimated cost. Do not invent owners, estimates, dates, or priority values.
 - Metadata has field-specific scope and aggregation. Do not assume every field simply inherits from its parent. File-opening paragraphs and folder `&.md` files can have wider scope than ordinary text.
-- Follow local structure and naming conventions. Use concise outcomes, actionable tasks, and observable acceptance criteria.
+- Follow local structure and naming conventions. Prefer singular file and folder names where appropriate: consider how an AMP reference to the resulting entity would look and read, and use singular when it is more natural (for example, `definition.md` and `relationship.md`). Do not force singular for inherently plural or collective names, or rename unrelated existing content without approval. Use concise outcomes, actionable tasks, and observable acceptance criteria.
 - Mark unresolved decision points and open questions with `[?]` bullets instead of hiding them in `[ ]` execution tasks. Phrase the decision concisely; put options, trade-offs, constraints, and any recommendation in unmarked child bullets. Distinguish decisions needing agreement from factual checks that can be investigated. Do not silently choose an option or treat dependent execution as ready before the decision is resolved. When a question is resolved, replace its `[?]` bullet with actionable `[ ]` TODO bullets reflecting the agreed decision; refine existing tasks rather than duplicating them. Retain useful decision context and rationale in unmarked child bullets. Do not merely mark the question done or imply that the resulting work is complete. Review each WBS for missing decision points; absence of `[?]` is not evidence that everything is clear.
 - Keep each status-marked task bullet concise and identifiable when returned by `champ pl`, so a human can scan many tasks. Put supporting context, scope, examples, and constraints in indented child bullets without status markers. Use a status marker on a child only when it represents a separate actionable task. Supporting child bullets do not make a concise task require `&=task`.
 
@@ -82,4 +82,4 @@ Example work breakdown (illustrative, not an assignment):
 
 This file lives at the champ repository root. It does not automatically govern other AMP workspaces or grant access to them. Other workspaces need their own entry instructions linking shared AMP references and local conventions.
 
-Do not assume every agent loads `AGENTS.md` automatically or with identical scope. If it has not been loaded, explicitly ask the agent to read it. Verifying current Rovo Dev and Codex instruction-loading behavior remains part of the onboarding roadmap.
+Do not assume every agent loads `AGENTS.md` automatically or with identical scope. If it has not been loaded, explicitly ask the agent to read it. Documenting current Rovo Dev and Codex instruction loading and external read access remains part of the onboarding roadmap.

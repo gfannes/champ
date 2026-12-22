@@ -17,12 +17,13 @@ Outcome: a fresh Rovo Dev or Codex session can find the relevant references, int
 Outcome: each topic has one authoritative home, with current behavior separated from proposals and workflow preferences.
 
 - [x] Map documentation topics using the agreed boundaries.
-  - Proposed AMP homes (paths are planned, not created):
-    - `doc/amp/syntax.md`: annotation tokens and minimal examples for definitions, aliases, references, workers, statuses, WBS, order, dates, and cost.
-    - `doc/amp/storage.md`: filesystem-to-node mapping, autodef, Markdown/source-comment placement, opening paragraphs, file/folder scope, and folder annotations such as `&.md`.
-    - `doc/amp/relationships.md`: path/source parents, reference resolution, aliases as path prefixes, relationship direction, and direct/transitive ancestors.
-    - `doc/amp/metadata.md`: field meanings, implemented WBS levels, inheritance and aggregation, effective/exclusive order, dates, workers, status, and own versus descendant cost.
-  - Proposed champ homes (paths are planned, not created):
+  - Approved AMP homes, created under the requested `syntax/` folder:
+    - `doc/amp/syntax/&.md`: topic index, relying entirely on folder autodef.
+    - `doc/amp/syntax/definition.md`: annotation tokens and examples, definitions, aliases, workers, and statuses.
+    - `doc/amp/syntax/storage.md`: filesystem-to-node mapping, autodef, placement, opening paragraphs, and file/folder scope.
+    - `doc/amp/syntax/relationship.md`: reference resolution, aliases, direction, and direct/transitive ancestors.
+    - `doc/amp/syntax/metadata.md`: values, implemented WBS levels, field-specific aggregation, order caveats, dates, workers, status, and cost.
+  - Approved champ homes, created:
     - `doc/champ/config.md`: grove configuration and selection, configuration paths and precedence, extension/size/count limits, `default_worker`, and LSP settings. Link to AMP for stored folder annotations and autodef semantics.
     - `doc/champ/cli.md`: help discovery, commands and aliases, command-specific defaults, diagnostics, edit/output options, report formats, and practical terminal examples.
     - `doc/champ/query.md`: query composition, selectors and thresholds, implicit worker/date filters, ranking, and displayed result direction. CLI/LSP documentation describes command-specific behavior and links here for shared rules.
@@ -32,13 +33,13 @@ Outcome: each topic has one authoritative home, with current behavior separated 
     - `doc/process/init.md`: the existing daily initialization checklist; retain personal choices as usage conventions and correct stale command/configuration references during review.
     - `doc/process/agent.md`: explicit startup requests, shared-reference access, agent instruction loading, approved execution, nested handoff, and distilling completed work. Keep it a practical checklist, not a second AMP specification.
     - `AGENTS.md`: thin repository entry point and local rules, linking to authoritative reference and process documentation.
-  - Scope is topic coverage, not a claim that the proposed paths exist or their future contents are already verified. Wider moves and new documentation still require approval.
+  - The reference split and correctness review were approved and performed. `doc/process/agent.md` remains planned; the onboarding process documentation and pilot are not complete.
   - AMP covers everything that impacts how information is stored and interpreted, including filesystem-to-node mapping, autodef, generated definitions, and file/folder scope such as `&.md`.
   - Champ covers CLI behavior, the query language, LSP, and champ grove configuration.
   - `doc/` contains correct documentation of available functionality or fixed specifications; TODOs and change/improvement annotations are allowed without treating proposed behavior as current fact.
   - `wbs/` contains work under development with a clear work breakdown approach; most AMP WBS metadata (`&=<wbs>`) is expected here, not exclusively.
   - `misc/` contains loose ideas, proposals, workflow notes, and exploratory or historical material outside current documentation or structured development work.
-  - Only the loose-document moves below are approved; the wider documentation reorganization remains pending approval.
+  - Approval covers this topic map, the reference split under `doc/amp/syntax/` and `doc/champ/`, and correctness review; champ implementation changes remain outside this documentation pass.
 - [x] Classify remaining documents.
   - `doc/syntax.md`: partial AMP reference mixing syntax, storage, and relationships. Split across the AMP homes above after checking source/tests; metadata coverage needs expansion.
   - `doc/query.md`: champ query reference; move to `doc/champ/query.md`, link annotation-value semantics to AMP, and verify defaults and result-order claims.
@@ -65,40 +66,39 @@ Acceptance: the agreed topic map covers the existing docs and missing topics, an
 
 Outcome: readers can distinguish AMP from champ and trust the retained reference material.
 
-- [ ] Split AMP and champ documentation.
-  - Use `doc/amp/` and `doc/champ/` according to the agreed topic map.
-  - Split mixed documents where necessary.
-- [ ] Replace outdated architecture and syntax descriptions.
-  - Use verified current equivalents; remove obsolete claims with no current equivalent.
-- [ ] Correct known reference inaccuracies.
-  - Check source and tests before correcting claims.
-  - Cover plan status defaults, ranking versus displayed order, date filtering, `fui.zon`, and implemented WBS levels.
-- [ ] Review remaining reference for loose material.
-  - The priority proposal and identified loose notes have moved to `misc/`.
-  - Separate any remaining loose material using the agreed folder rules; do not reorganize unrelated `wbs/` content.
-- [ ] Update documentation entry points and links.
-  - Update the root README and affected links so both references remain discoverable.
+- [x] Split AMP and champ documentation.
+  - AMP topics now live under `doc/amp/syntax/`, as requested; configuration, CLI, query, and LSP pages live under `doc/champ/`.
+  - Replaced the old syntax file with focused topics and merged sorting into the query reference. Retained the sorting target `:champ:doc:sort:node:sort`.
+  - Follow-up: removed the explicit syntax folder definition as requested; rely on generated `:champ:doc:amp:syntax` rather than retaining the former absolute path. Repository-only annotation checks found no syntax-reference or renamed-topic issues; local links, ASCII, and whitespace checks passed. Renamed topic files to `definition.md` and `relationship.md`, updated links, and recorded reference-oriented singular naming in `AGENTS.md`. External absolute references were not checked.
+- [x] Replace outdated architecture and syntax descriptions.
+  - README now provides orientation and reference links instead of unfinished syntax and outdated future-feature claims. Historical architecture remains in `misc/`, not reference.
+- [x] Correct known reference inaccuracies.
+  - Checked source for plan defaults, ranking/display direction, date/worker filters, `fui.zon`, supported WBS levels, own versus descendant cost, and autodef/scope behavior.
+  - Documented implementation limitations rather than changing code: exclusive workers, relative-order seeding, unused grove `autodef`/memory-limit fields, and plan-only `--max-order`.
+  - Corrected inherited-worker LSP example and the initialization checklist's configuration path.
+  - Validation: ASCII, local Markdown links, and whitespace checks passed. Repository-only Markdown/Zig annotation scan reported 26 issues versus 27 in a matching HEAD baseline; no new diagnostic messages, and no issues against new reference pages or preserved targets. Cross-workspace references and interactive Helix behavior were not tested.
+  - Focused cost/tree/plan-default tests passed. Broader `amp`/`query` filters ran 17 tests: 16 passed; the pre-existing `amp.parse` test expects obsolete `&?proj` WBS syntax and reports a leak on failure. No implementation or test files changed.
+- [x] Review remaining reference for loose material.
+  - Retained historical notes/proposals in `misc/`, kept the documented daily checklist in `doc/process/`, and removed obsolete README fragments. Unrelated `wbs/` content was not reorganized.
+- [x] Update documentation entry points and links.
+  - README and `AGENTS.md` link to the new reference homes; LSP links use the neighboring query/configuration pages. Agent process documentation remains pending below.
 
 Acceptance: retained claims describe current behavior, proposals are explicitly identified, and moved documentation remains reachable through valid links.
 
-## TODO Complete the AMP and champ &&reference documentation &=story
+## WIP Complete the AMP and champ &&reference documentation &=story
 
 Outcome: a reader can author annotations and use champ without inferring essential rules from source code.
 
-- [ ] Document AMP annotation syntax.
-  - Cover definitions, aliases, references, relationship direction, workers, statuses, WBS, order, dates, and cost.
-  - Include minimal valid examples.
-- [ ] Document AMP storage mapping and scope.
-  - Cover filesystem-to-node mapping, autodef, Markdown, source comments, opening paragraphs, and file/folder scope.
-- [ ] Document metadata inheritance and aggregation.
-  - Cover status, workers, effective order and offsets, exclusive order, earliest date, and WBS.
-  - Distinguish own cost from descendant cost.
-- [ ] Document champ configuration and defaults.
-  - Cover grove configuration and selection, extension/size/count limits, and `default_worker`.
-  - Link to AMP for autodef and storage-mapping rules rather than duplicating them.
-- [ ] Document CLI and query behavior.
-  - Cover commands, help discovery, validation, selectors, implicit filters, and WBS thresholds.
-  - Include aliases, ranking, display direction, and report formats.
+- [/] Document AMP annotation syntax.
+  - Drafted `doc/amp/syntax/definition.md` and `relationship.md`; core forms checked against parsing and resolution code. Complete date-form coverage and validate examples before closing.
+- [/] Document AMP storage mapping and scope.
+  - Drafted `doc/amp/syntax/storage.md` from forest/parser behavior; validate opening-paragraph, folder, and source-comment examples end to end before closing.
+- [/] Document metadata inheritance and aggregation.
+  - Drafted `doc/amp/syntax/metadata.md`, including field-specific rules and implementation caveats; review illustrative aggregation cases before closing.
+- [/] Document champ configuration and defaults.
+  - Created `doc/champ/config.md`, including defaults, selection, file limits, unused fields, and links to AMP storage rules. Repository-scoped ZON loading exercised; full example validation remains pending.
+- [/] Document CLI and query behavior.
+  - Created `doc/champ/cli.md` and revised `query.md`; checked source for selectors, implicit filters, ranking, direction, aliases, and report formats. Exercise documented query/report examples before closing.
 - [ ] Add practical setup and usage examples.
   - Include Helix/LSP setup and end-to-end annotation/discovery.
   - Verify examples against the implementation.
