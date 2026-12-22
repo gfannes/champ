@@ -6,6 +6,11 @@ This repository contains the Ampersand Metadata Protocol (AMP) and champ, its CL
 
 This is a bootstrap guide, not the complete protocol specification. It does not grant permission to execute a recorded plan. Follow the user's requested scope and applicable approval requirements.
 
+## Writing and communication
+
+- Use ASCII characters in agent-authored prose, documentation, and comments; avoid typographic quotes, Unicode arrows, and other decorative non-ASCII characters. Preserve existing identifiers, paths, quoted source text, and non-ASCII content required for correctness; do not transliterate or rewrite unrelated content.
+- Briefly point out spelling or grammatical errors in the user's English, with a corrected form. Keep this feedback concise and secondary to the task; distinguish actual errors from optional style suggestions.
+
 ## Start here
 
 - Read the work item's context, open questions, WBS, and acceptance criteria before acting.
@@ -14,7 +19,7 @@ This is a bootstrap guide, not the complete protocol specification. It does not 
 - Read [LSP documentation](doc/lsp.md) when working on editor integration.
 - Read the [AI integration context](wbs/epic/ai/&.md) and [onboarding roadmap](wbs/epic/ai/onboard.md). Recorded tasks are not evidence of completed capabilities; check their status and validation.
 
-Documentation currently mixes reference material, proposals, and older notes. In particular, `doc/priority.md` is a proposal, not the implemented ranking algorithm. Do not treat historical material in `wbs/` as a current AMP specification. When behavior is unclear, check the relevant implementation and tests, and report discrepancies rather than inventing rules:
+Documentation review is still in progress; retained reference material may contain outdated claims. Loose proposals and older notes belong in `misc/`; in particular, `misc/priority.md` is a proposal, not the implemented ranking algorithm. Do not treat historical material in `wbs/` as a current AMP specification. When behavior is unclear, check the relevant implementation and tests, and report discrepancies rather than inventing rules:
 
 - `src/amp/parse.zig`, `Meta.zig`, `Node.zig`, and `Wbs.zig`: metadata parsing, types, and aggregation.
 - `src/mero/forest.zig`: source structure, file/folder scope, and reference resolution.
@@ -22,10 +27,20 @@ Documentation currently mixes reference material, proposals, and older notes. In
 
 The planned `doc/amp/` and `doc/champ/` split has not been performed. Update these reading routes when documents move; avoid duplicating a full specification here.
 
+## Repository folder use
+
+- `doc/` is for correct documentation of available functionality or fixed specifications, not loose proposals. TODOs and change/improvement annotations are welcome, provided they do not present proposed behavior as current fact.
+- `doc/process/` collects documented processes as small checklists for specific situations, including personal workflow conventions. These are usage guidance, not AMP specification rules or champ behavior; loose workflow ideas still belong in `misc/`.
+- `wbs/` is for work under development with a clear work breakdown approach. Most AMP WBS metadata (`&=<wbs>`) is expected here, but it is not forbidden elsewhere.
+- `misc/` is for loose ideas, proposals, exploratory or historical notes, and workflow material that is not current documentation or structured development work. Do not treat it as an authoritative specification.
+- AMP documentation covers storage and interpretation, including filesystem-to-node mapping, autodef, and file/folder scope. Champ documentation covers CLI behavior, the query language, LSP, and grove configuration. The planned homes are `doc/amp/` and `doc/champ/`.
+- Apply these conventions to new and touched material; do not reorganize unrelated content without approval. Existing folder contents have not yet been fully reviewed.
+
 ## AMP essentials
 
 - `&&name` defines a relative name; `&&:project:name` defines an absolute path. `&name` references a definition. Preserve existing identifiers and references; a rename can affect other files.
 - Prefer definitions supplied by configured folder/file-name autodef. Check the applicable autodef settings and existing structure before adding an explicit definition; do not redundantly define an entity already named by its folder or file. Add explicit definitions only where needed, such as named sections within a file. Do not remove existing identifiers without checking references.
+- When splitting or moving content across folders and files, review definitions against the resulting autodef hierarchy. Remove definition-only opening lines and headings made redundant by folder/file names, including their leftover blank lines; retain meaningful headings and metadata. For example, with folder/file autodef enabled, `doc/process/init.md` does not need opening `&&process` and `# &&init` lines. Check references and resulting paths before removing identifiers; retain or add aliases where needed to preserve intended references.
 - Make explicit definition tokens part of the wording instead of repeating their name: write `Define documentation &&boundaries`, not `Define documentation boundaries &&boundaries`. Apply the same convention to headings and bullets while keeping the text understandable.
 - Relationships are meaningful: an ordinary reference makes its target an ancestor of the referencing node; a trailing `&` reverses the direction. Do not use relationship annotations merely to express execution sequence.
 - Use square-bracket status markers only on bullets: `- [ ]` Todo, `- [*]` Go, `- [/]` WIP, `- [?]` Question, `- [!]` Blocked, and `- [x]` Done. Hashtag-based headings use status keywords instead, such as `# TODO`, `## WIP`, and `## DONE`. Do not mark work done without checking its acceptance criteria.
@@ -59,7 +74,8 @@ Example work breakdown (illustrative, not an assignment):
 
 - Review the diff and relevant annotation diagnostics for AMP/documentation edits. Report unavailable checks and pre-existing issues; do not claim validation that was not performed.
 - For implementation changes, use relevant tests. The repository documents `zig build` and `zig build test`; documentation-only edits do not automatically require a full build.
-- Keep durable work state with the work item: current status, material decisions, changed files, validation results, blockers, and the next action with its approval state. Keep it concise rather than copying the chat transcript.
+- Keep information and status together in a nested work breakdown. Status annotations on headings and task bullets identify completed, remaining, in-progress, blocked work, and decision points; do not maintain a separate `Current state` section or handoff document. Put material decisions, changed files, validation evidence, limitations, and approval constraints in unmarked child bullets under the relevant work items, not in a duplicate status summary or chat log.
+- When a substantial body of work is complete, rework it into a concise, useful nugget of information rather than retaining the entire execution history. Preserve relevant outcomes, rationale, and validation; retain unfinished work and open decisions with their status annotations. The resulting material may move to `doc/` when it meets the documentation conventions; follow approval and reference-preservation rules before reorganizing it.
 - Before stopping, update only statuses justified by completed work. On resumption, re-read the files and confirm the current state instead of relying on prior chat history.
 
 ## Other workspaces and agent tools

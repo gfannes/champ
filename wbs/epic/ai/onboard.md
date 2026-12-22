@@ -8,25 +8,56 @@ Outcome: a fresh Rovo Dev or Codex session can find the relevant references, int
 - Keep reference documentation authoritative; agent instructions link to it rather than duplicate it.
 - This WBS records planned work; execution requires approval.
 - Sequence: agree boundaries, reorganize docs, complete reference coverage, add onboarding instructions, then run the pilot.
-- Deferred: lifecycle automation, cross-machine sync/access infrastructure, and champ feature changes. Record pilot findings before proposing these separately.
+  - Confirmed priority: complete the documentation before investigating pilot usability gaps or implementing champ changes.
+- Pilot focus: make champ itself and its output usable by AI agents through a bounded, evidence-based increment; agree the concrete changes before implementation.
+- Deferred: lifecycle automation, cross-machine sync/access infrastructure, and champ changes beyond the agreed pilot scope.
 
 ## TODO Define documentation &&boundaries &=story
 
 Outcome: each topic has one authoritative home, with current behavior separated from proposals and workflow preferences.
 
-- [?] Where should each documentation topic live?
-  - The AMP/champ split is agreed; confirm the topic map before moving documents.
-  - Separate AMP syntax/semantics, champ behavior, and personal workflow conventions.
-- [?] Where do autodef and scope rules belong?
-  - Distinguish semantic rules from champ filesystem conventions such as `&.md`.
-  - Cover file and folder scope.
-  - Proposal: document generated-name behavior under champ and the resulting definition semantics under AMP.
-- [ ] Classify existing documents.
-  - Identify current reference, workflow conventions, proposals, and obsolete material.
-  - Propose destinations to inform the topic-map decisions; wait for agreement before moving documents.
-- [?] Where should proposals and workflow notes live?
-  - Consider labelled sections in `doc/` versus planning material in `wbs/`.
-  - Keep proposals distinct from current reference; avoid reorganizing unrelated `wbs/` content.
+- [x] Map documentation topics using the agreed boundaries.
+  - Proposed AMP homes (paths are planned, not created):
+    - `doc/amp/syntax.md`: annotation tokens and minimal examples for definitions, aliases, references, workers, statuses, WBS, order, dates, and cost.
+    - `doc/amp/storage.md`: filesystem-to-node mapping, autodef, Markdown/source-comment placement, opening paragraphs, file/folder scope, and folder annotations such as `&.md`.
+    - `doc/amp/relationships.md`: path/source parents, reference resolution, aliases as path prefixes, relationship direction, and direct/transitive ancestors.
+    - `doc/amp/metadata.md`: field meanings, implemented WBS levels, inheritance and aggregation, effective/exclusive order, dates, workers, status, and own versus descendant cost.
+  - Proposed champ homes (paths are planned, not created):
+    - `doc/champ/config.md`: grove configuration and selection, configuration paths and precedence, extension/size/count limits, `default_worker`, and LSP settings. Link to AMP for stored folder annotations and autodef semantics.
+    - `doc/champ/cli.md`: help discovery, commands and aliases, command-specific defaults, diagnostics, edit/output options, report formats, and practical terminal examples.
+    - `doc/champ/query.md`: query composition, selectors and thresholds, implicit worker/date filters, ranking, and displayed result direction. CLI/LSP documentation describes command-specific behavior and links here for shared rules.
+    - `doc/champ/lsp.md`: editor setup, supported requests, navigation, diagnostics presentation, reload behavior, and Helix examples; link to configuration and query rules.
+  - Other documentation homes:
+    - `README.md`: concise project orientation, build/test commands, and links to AMP, champ, and process documentation; do not retain a second partial specification.
+    - `doc/process/init.md`: the existing daily initialization checklist; retain personal choices as usage conventions and correct stale command/configuration references during review.
+    - `doc/process/agent.md`: explicit startup requests, shared-reference access, agent instruction loading, approved execution, nested handoff, and distilling completed work. Keep it a practical checklist, not a second AMP specification.
+    - `AGENTS.md`: thin repository entry point and local rules, linking to authoritative reference and process documentation.
+  - Scope is topic coverage, not a claim that the proposed paths exist or their future contents are already verified. Wider moves and new documentation still require approval.
+  - AMP covers everything that impacts how information is stored and interpreted, including filesystem-to-node mapping, autodef, generated definitions, and file/folder scope such as `&.md`.
+  - Champ covers CLI behavior, the query language, LSP, and champ grove configuration.
+  - `doc/` contains correct documentation of available functionality or fixed specifications; TODOs and change/improvement annotations are allowed without treating proposed behavior as current fact.
+  - `wbs/` contains work under development with a clear work breakdown approach; most AMP WBS metadata (`&=<wbs>`) is expected here, not exclusively.
+  - `misc/` contains loose ideas, proposals, workflow notes, and exploratory or historical material outside current documentation or structured development work.
+  - Only the loose-document moves below are approved; the wider documentation reorganization remains pending approval.
+- [x] Classify remaining documents.
+  - `doc/syntax.md`: partial AMP reference mixing syntax, storage, and relationships. Split across the AMP homes above after checking source/tests; metadata coverage needs expansion.
+  - `doc/query.md`: champ query reference; move to `doc/champ/query.md`, link annotation-value semantics to AMP, and verify defaults and result-order claims.
+  - `doc/sort.md`: older, incomplete champ ranking description overlapping query documentation. Merge any verified useful detail into `doc/champ/query.md`; remove the redundant document only after preserving referenced identifiers.
+  - `doc/lsp.md`: champ editor reference; move to `doc/champ/lsp.md`, updating links and separating shared configuration/query rules from LSP-specific behavior.
+  - `doc/process/init.md`: documented personal checklist, correctly located. Review its stale `fui.zig` reference against current configuration and distinguish personal order conventions from tool behavior.
+  - `README.md`: mixed orientation, implemented feature descriptions, outdated future claims, and unfinished syntax/workflow fragments. Retain orientation and build/test entry points; move verified detail to the topic homes and remove obsolete fragments.
+  - `misc/concept.md`, `misc/priority.md`, and `misc/wbs.md`: historical architecture, a proposed ranking model, and exploratory WBS guidance respectively. Keep outside reference; do not promote unverified claims or speculative WBS levels.
+  - Reference-preservation constraints: `wbs/epic/Support multi-definitions.md` uses `&syntax`; `src/amp/Date.zig` and `src/amp/Node.zig` use `&node:sort:`. Preserve intended targets with suitable aliases when splitting/merging; review generated paths before removing redundant definitions.
+  - Link updates needed in `README.md`, `AGENTS.md`, and the LSP query links. No files moved or reference claims corrected in this mapping pass; unrelated `wbs/` content remains out of scope.
+  - Validation: inventoried all five remaining documents under `doc/`, reviewed README and the three retained `misc/` notes, and searched in-repository links and relevant AMP references. Map coverage, ASCII, and whitespace checks passed. Annotation diagnostics were not rerun for this mapping-only edit; source/test correctness review remains pending, and cross-workspace references were not checked.
+- [x] Move identified loose documents to `misc/`.
+  - Moved `priority.md` (proposal), `process.md` (personal routine), `concept.md` (historical architecture), and `wbs.md` (exploratory WBS guidance) from `doc/`; retained contents and explicit identifiers.
+  - Follow-up decision: documented processes belong in `doc/process/` as small situation-specific checklists, distinct from AMP/champ reference. Moved `misc/process.md` to `doc/process/init.md`; subsequently removed the redundant opening definitions supplied by autodef. Loose workflow ideas remain in `misc/`.
+  - Validation: the initial four moves preserved file contents exactly; no stale Markdown links were found. Later process relocation also preserved contents before the approved autodef cleanup; whitespace checks passed.
+  - Annotation check after the initial moves: repository-only `champ ch` reported 13 issues, none located in `AGENTS.md` or this roadmap. The process notes retain an unresolved external `&pim:IvyLee` reference; annotation diagnostics were not rerun after the process relocation or autodef cleanup.
+  - Folder-derived AMP paths changed with relocation; no in-repository references to the moved names were found. Cross-workspace references were not checked.
+- [x] Record repository folder use in `AGENTS.md`.
+  - The folder decision is resolved; remaining documentation review and reorganization are not complete.
 
 Acceptance: the agreed topic map covers the existing docs and missing topics, and identifies proposals without treating them as implemented features.
 
@@ -42,9 +73,9 @@ Outcome: readers can distinguish AMP from champ and trust the retained reference
 - [ ] Correct known reference inaccuracies.
   - Check source and tests before correcting claims.
   - Cover plan status defaults, ranking versus displayed order, date filtering, `fui.zon`, and implemented WBS levels.
-- [ ] Separate proposals and workflow notes from reference.
-  - Include the proposed priority model.
-  - Use the agreed destinations; do not reorganize unrelated `wbs/` content.
+- [ ] Review remaining reference for loose material.
+  - The priority proposal and identified loose notes have moved to `misc/`.
+  - Separate any remaining loose material using the agreed folder rules; do not reorganize unrelated `wbs/` content.
 - [ ] Update documentation entry points and links.
   - Update the root README and affected links so both references remain discoverable.
 
@@ -57,13 +88,14 @@ Outcome: a reader can author annotations and use champ without inferring essenti
 - [ ] Document AMP annotation syntax.
   - Cover definitions, aliases, references, relationship direction, workers, statuses, WBS, order, dates, and cost.
   - Include minimal valid examples.
-- [ ] Document annotation placement and scope.
-  - Cover Markdown, source comments, opening paragraphs, and folders according to the agreed boundaries.
+- [ ] Document AMP storage mapping and scope.
+  - Cover filesystem-to-node mapping, autodef, Markdown, source comments, opening paragraphs, and file/folder scope.
 - [ ] Document metadata inheritance and aggregation.
   - Cover status, workers, effective order and offsets, exclusive order, earliest date, and WBS.
   - Distinguish own cost from descendant cost.
 - [ ] Document champ configuration and defaults.
-  - Cover grove configuration and selection, extension/size/count limits, autodef, and `default_worker`.
+  - Cover grove configuration and selection, extension/size/count limits, and `default_worker`.
+  - Link to AMP for autodef and storage-mapping rules rather than duplicating them.
 - [ ] Document CLI and query behavior.
   - Cover commands, help discovery, validation, selectors, implicit filters, and WBS thresholds.
   - Include aliases, ranking, display direction, and report formats.
@@ -77,12 +109,14 @@ Acceptance: examples and documented defaults have been checked, essential semant
 
 Outcome: agents receive a small entry point with task-specific reading routes instead of a second AMP specification.
 
-- [ ] Verify agent instruction discovery and scope.
-  - Check current Rovo Dev and Codex documentation.
-  - Record supported automatic loading, scope, and access constraints.
-- [?] Which explicit agent startup route should we use?
-  - Decide after checking instruction-loading behavior.
-  - Consider an explicit read request versus a reusable startup prompt when automatic loading is unavailable.
+- [ ] Document agent instruction loading and external access.
+  - Use current Rovo Dev and Codex documentation to describe supported instruction loading and scope.
+  - Explain how to grant read access to shared guidance outside the workspace, including session/launch constraints and what to do when access is blocked; do not require write access just to read references.
+  - Identify any undocumented or untested behavior rather than assuming both agents work identically.
+- [ ] Document the explicit agent startup request.
+  - Agreed baseline: explicitly ask the agent to read the workspace `AGENTS.md` and selected work item, follow relevant reading routes, and summarize current state, unresolved decisions, and the next action requiring approval.
+  - State whether the session is read-only or specify the approved task and permitted edits; reading a recorded plan does not authorize execution.
+  - Do not depend on automatic instruction loading. Document loading and access separately; saved prompts and other startup optimizations can wait until the basic system works.
 - [/] Create repository `AGENTS.md`.
   - Provide orientation and reading routes for editing AMP, using champ, and changing champ itself.
   - [x] Create bootstrap `AGENTS.md`
@@ -94,13 +128,18 @@ Outcome: agents receive a small entry point with task-specific reading routes in
 - [ ] Link verified validation commands.
   - Cover builds, targeted tests, and annotation checks.
   - Explain which checks apply to documentation-only changes.
-- [?] How should other workspaces link AMP guidance?
-  - Decide how shared references are located across machines and how local instructions link to them.
-  - Distinguish shared references from local instructions; do not modify those workspaces in this epic.
-- [?] Where should minimal handoff state be stored?
-  - Consider a section with the work item versus a separate linked handoff document.
-  - Proposed content: current work item, decisions, changed files, validation results, blockers, and the next approved action.
-  - Keep this a minimal documentation convention, not a workflow automation project.
+- [ ] Document shared AMP guidance across workspaces.
+  - Agreed: use the common champ checkout location; repository layouts are the same across machines, so no per-machine discovery mechanism is needed.
+  - Explicit startup requests identify shared guidance through `champ/AGENTS.md` and its relevant reading routes, alongside the current workspace's local instructions and selected work item.
+  - Distinguish shared AMP references from champ-repository-specific rules; do not copy the specification or assume champ-local conventions apply elsewhere.
+  - If shared guidance is inaccessible, report the limitation so read access can be configured; a link does not itself grant access.
+  - Do not modify other workspaces in this epic.
+- [ ] Document nested work-item handoff.
+  - Agreed: keep information and status together in the nested work breakdown; no dedicated `Current state` section or separate handoff document.
+  - Use status annotations to identify DONE/TODO/WIP work, blockers, and decision points so a fresh session can see where work stopped.
+  - Keep decisions, changed files, validation evidence, limitations, and approval constraints as unmarked child bullets under the relevant work items; avoid duplicate summaries and session logs.
+  - Once a substantial body of work is complete, rework it into a concise information nugget, potentially moving it to `doc/` when it meets the documentation conventions. Preserve useful outcomes and any unfinished work; reorganization still requires approval.
+  - Keep this a documentation convention, not a workflow automation project.
 
 Acceptance: instructions stay concise, link to authoritative references, and explain startup and handoff without depending on this conversation or undocumented machine-specific assumptions.
 
@@ -108,9 +147,13 @@ Acceptance: instructions stay concise, link to authoritative references, and exp
 
 Outcome: both agents can use the documentation and durable work state to make a bounded, reviewable contribution.
 
-- [?] Which small task should be the onboarding pilot?
-  - Agree scope, acceptance criteria, and permitted edits before starting.
-  - Start execution only after selecting the task and resolving applicable onboarding decisions.
+- [ ] Identify champ usability gaps for the pilot.
+  - Selected focus: the necessary rework of champ and its output to make champ itself usable by AI agents.
+  - Exercise help discovery, work queries, output interpretation, and locating source information; record concrete obstacles against existing behavior before proposing changes.
+  - Distinguish documentation or invocation gaps from changes needed in champ itself; do not assume a new output format is required.
+- [?] Which bounded champ changes should the pilot deliver?
+  - Use the observed usability gaps to agree the first increment, observable acceptance criteria, and permitted edits.
+  - Keep unrelated champ redesign outside the pilot; implementation requires approval and applicable onboarding preparation.
 - [ ] Test fresh-agent WBS understanding.
   - Start fresh Rovo Dev and Codex sessions using only the defined entry instructions.
   - Verify each can find this WBS and explain its status, next task, and relevant AMP rules.

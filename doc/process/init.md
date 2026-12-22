@@ -1,7 +1,3 @@
-&&process
-
-# &&init
-
 Goal: create a plan for the day
 
 - Add all items that pop to mind
