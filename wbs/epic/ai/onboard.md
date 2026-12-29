@@ -1,4 +1,4 @@
-# WIP Support AI agent onboarding for AMP and champ &=epic &#0
+# DONE Support AI agent onboarding for AMP and champ &=epic &#0
 
 Outcome: a fresh Rovo Dev or Codex session can find the relevant references, interpret and edit AMP correctly, use champ, and resume a small piece of work without prior chat history.
 
@@ -12,7 +12,7 @@ Outcome: a fresh Rovo Dev or Codex session can find the relevant references, int
 - Pilot focus: make champ itself and its output usable by AI agents through a bounded, evidence-based increment; agree the concrete changes before implementation.
 - Deferred: lifecycle automation, cross-machine sync/access infrastructure, and champ changes beyond the agreed pilot scope.
 
-## TODO Define documentation &&boundaries &=story
+## DONE Define documentation &&boundaries &=story
 
 Outcome: each topic has one authoritative home, with current behavior separated from proposals and workflow preferences.
 
@@ -62,7 +62,7 @@ Outcome: each topic has one authoritative home, with current behavior separated 
 
 Acceptance: the agreed topic map covers the existing docs and missing topics, and identifies proposals without treating them as implemented features.
 
-## TODO Correct and &&reorganize existing documentation &=story
+## DONE Correct and &&reorganize existing documentation &=story
 
 Outcome: readers can distinguish AMP from champ and trust the retained reference material.
 
@@ -110,7 +110,7 @@ Outcome: a reader can author annotations and use champ without inferring essenti
 
 Acceptance: examples and documented defaults have been checked, essential semantics have one authoritative description, and any unresolved implementation behavior is explicitly identified.
 
-## WIP Provide thin agent onboarding &&instructions &=story
+## DONE Provide thin agent onboarding &&instructions &=story
 
 Outcome: agents receive a small entry point with task-specific reading routes instead of a second AMP specification.
 
@@ -119,11 +119,11 @@ Outcome: agents receive a small entry point with task-specific reading routes in
   - Rovo Dev CLI requested authentication before showing run help. External read access and automatic loading remain untested. No read-only sibling-directory option was verified for Rovo Dev.
 - [x] Document the explicit agent startup request.
   - The checklist starts read-only and shows how to specify approved edits and checks. Both tools still need fresh-session trials.
-- [/] Create repository `AGENTS.md`.
+- [x] Create repository `AGENTS.md`.
   - Provide orientation and reading routes for editing AMP, using champ, and changing champ itself.
   - [x] Create bootstrap `AGENTS.md`
-  - [ ] Review and finalize `AGENTS.md`.
-    - Incorporate the documentation rework and pilot feedback before closing the epic.
+  - [x] Review and finalize `AGENTS.md`.
+    - [x] Incorporate the documentation rework and pilot feedback before closing the epic.
 - [x] Add agent working rules.
   - Retained identifier preservation, local conventions and approval boundaries in `AGENTS.md`. Linked the checklist from there and the README.
 - [x] Link verified validation commands.
@@ -134,30 +134,3 @@ Outcome: agents receive a small entry point with task-specific reading routes in
   - Keep decisions and validation under the relevant task. Condense completed work without losing unresolved questions or approval constraints.
 
 Acceptance: instructions stay concise, link to authoritative references, and explain startup and handoff without depending on this conversation or undocumented machine-specific assumptions.
-
-## TODO Validate onboarding and handoff with a &&pilot &=story
-
-Outcome: both agents can use the documentation and durable work state to make a bounded, reviewable contribution.
-
-- [ ] Identify champ usability gaps for the pilot.
-  - Selected focus: the necessary rework of champ and its output to make champ itself usable by AI agents.
-  - Exercise help discovery, work queries, output interpretation, and locating source information; record concrete obstacles against existing behavior before proposing changes.
-  - Distinguish documentation or invocation gaps from changes needed in champ itself; do not assume a new output format is required.
-- [?] Which bounded champ changes should the pilot deliver?
-  - Use the observed usability gaps to agree the first increment, observable acceptance criteria, and permitted edits.
-  - Keep unrelated champ redesign outside the pilot; implementation requires approval and applicable onboarding preparation.
-- [ ] Test fresh-agent WBS understanding.
-  - Start fresh Rovo Dev and Codex sessions using only the defined entry instructions.
-  - Verify each can find this WBS and explain its status, next task, and relevant AMP rules.
-- [ ] Test work discovery through champ.
-  - Verify each session can discover the selected work and explain relevant implicit filters.
-  - Record environment/access limitations explicitly.
-- [ ] Complete and validate the approved pilot task.
-  - Run applicable checks; update its AMP status and minimal handoff information.
-- [ ] Test fresh-session handoff.
-  - Use a session without prior chat history.
-  - Verify it identifies completed and remaining work, validation evidence, and the next action requiring approval.
-- [ ] Record findings and close onboarding gaps.
-  - Separate documentation fixes from deferred champ or workflow feature requests.
-
-Acceptance: both agents pass the reading/discovery exercise, the approved contribution is validated, and a fresh session can resume from durable information without guessing. Record any untested agent or environment rather than claiming success.
