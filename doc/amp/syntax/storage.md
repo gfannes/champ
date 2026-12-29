@@ -42,19 +42,46 @@ When a file has a generated definition:
 
 A folder's opening metadata can replace its pending generated folder definition. Preserve intentional explicit roots and aliases when restructuring; do not remove them solely because their spelling resembles a folder name.
 
+### Worked example
+
+With the root directives above, define workers in separate bullets in the root `&.md` using `- &&@alex` and `- &&@sam`. Put this opening line in `team/&.md`:
+
+```text
+&#20 &2026-03-01 &@alex
+```
+
+In `team/10-report.md`, keep the first two lines together:
+
+```text
+&&summary &#10
+&&:archive:report &2026-02-01
+
+# WIP Prepare &&release &=story &$2
+- [ ] Plain
+- [ ] Draft &2026-04-01 &$3 &@sam
+- [ ] Publish &^#30
+- [ ] Offset &#+5
+```
+
+The generated file path is `:example:team:report`. Both `:example:team:summary` and `:archive:report` name that file. The heading defines `:example:team:report:release`. A sibling file in `team` with only a plain Todo bullet gets the folder's order 20 and March date. The report's opening paragraph supplies order 10 and the earlier February date to its tasks. See the [aggregation results](metadata.md#worked-example).
+
+A leading bullet with `&#7` affects that bullet and its descendants. A sibling bullet still gets order 20. Likewise, a leading heading with `&#8` affects its section. The next heading at the same level starts a separate section.
+
 ## Markdown and source comments
 
 Markdown headings establish section nesting; indentation establishes nested bullets. Annotated content gets its enclosing source and AMP contexts. Definitions and resolved references add relationships on top of that structure.
 
 Backtick code and formula terms are not ordinary live annotation terms. Keep illustrative AMP examples in code spans or fenced blocks.
 
-Champ also extracts annotations from supported source comments. For example, Zig uses line comments:
+Champ also extracts annotations from supported source comments. In Zig, put AMP tokens immediately after the line comment marker and before the status keyword or prose. With a visible `&&project` definition, this creates a Todo that references `project`.
 
 ```zig
-// TODO Implement the approved behavior. &project
+// &project TODO Implement the approved behavior.
 ```
 
-Comment recognition is language-specific; do not assume arbitrary block-comment forms work. File loading and supported extensions are champ concerns; see [configuration](../../champ/config.md).
+In `// TODO Implement the approved behavior. &project`, champ recognizes the Todo but treats the trailing reference as text.
+
+Comment recognition is language-specific. do not assume arbitrary block-comment forms work. File loading and supported extensions are champ concerns; see [configuration](../../champ/config.md).
 
 ## Restructuring checklist
 

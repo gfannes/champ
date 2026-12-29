@@ -4,19 +4,19 @@ Run `champ lsp` as a language server over standard input and output. Champ index
 
 ## Helix setup
 
-Add a language-server entry and attach it to the relevant language in Helix's `languages.toml`, adapting the executable and grove selection to the machine:
+For the [release walkthrough](start.md), replace the two absolute paths below with the built executable and the walkthrough's `config.zon`. Merge these entries into Helix's `languages.toml` (normally `~/.config/helix/languages.toml` on Linux). If Markdown already has an entry, add `"champ"` to its language server list and preserve any other servers.
 
 ```toml
 [language-server.champ]
-command = "champ"
-args = ["-g", "project", "lsp"]
+command = "/absolute/path/to/champ/zig-out/bin/champ"
+args = ["--config", "/absolute/path/to/config.zon", "lsp"]
 
 [[language]]
 name = "markdown"
-language-servers = ["marksman", "champ"]
+language-servers = ["champ"]
 ```
 
-This is a configuration example, not evidence that an editor session has been tested. The `project` grove must exist in champ's configuration and the executable must be on the editor's PATH. Champ reads saved files, not arbitrary unsaved editor buffers.
+Start a new Helix session. If Helix asks about workspace trust, review the workspace before enabling language servers. Champ reads saved files. If search is empty, run the same executable with the same `--config` path and replace `lsp` with `ch` to verify the grove and diagnostics.
 
 ## Search and complete
 
@@ -75,4 +75,4 @@ Watched-file notifications, the `reload` code action (`Space a`), and saves that
 
 After a successful reload, Champ publishes current diagnostics and clears fixed issues. Helix controls picker ordering. Use `champ ch` for the list ranked by status, effective order, and date, or `champ ch -e -n 10` to open the ten highest-priority issue locations.
 
-Implementation reference: `src/app/lsp.zig`. Interactive Helix operation remains part of setup/pilot validation, not a result of a documentation-only change.
+Implementation reference: `src/app/lsp.zig`.

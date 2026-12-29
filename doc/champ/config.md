@@ -28,7 +28,7 @@ Do not change global grove configuration merely to validate one repository. Grov
 | Field | Default / behavior |
 | --- | --- |
 | `groves` | Empty list; define at least one usable grove |
-| `selected_groves` | Absent means all configured groves; otherwise select by name |
+| `selected_groves` | Supply a nonempty list of grove names here or select groves with `--grove` |
 | `default_worker` | Absent; queries without worker selectors then retain only unassigned nodes |
 | `lsp.max_array_size` | 100 results for bounded LSP arrays |
 | Grove `name` | Required name used by selection |
@@ -39,7 +39,9 @@ Do not change global grove configuration merely to validate one repository. Grov
 
 Extensions in `include` can be written as `"md"` or `".md"`; the loader normalizes the leading dot. The parser must also support the selected file language. Including Markdown is necessary for folder `&.md` files to be loaded; they do not bypass the extension filter.
 
-Repeat `--grove NAME` / `-g NAME` to override `selected_groves` for that invocation. Selection is by configured grove name, not a query path filter.
+Repeat `--grove NAME` / `-g NAME` to override `selected_groves` for that invocation. Each name selects a configured grove, independently of any AMP path in the query.
+
+Without a command-line selection, omitting `selected_groves` causes `ExpectedConfigDefault` when loading the forest. An empty list causes `ExpectedAtLeastOneGrove`. Unknown names can silently select nothing. If results are unexpectedly empty, run `champ --config FILE ch` and check the reported grove names and paths.
 
 ## Stored folder rules versus tool configuration
 

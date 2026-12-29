@@ -38,7 +38,7 @@ The file node is available as `:project:report`, `:project:summary`, `:archive:r
 | `&#10` | Absolute order |
 | `&#+5` or `&#-5` | Relative order offset |
 | `&^#10` | Exclusive absolute order |
-| `&2026-12-22` | Date |
+| `&2026-12-22` | [Date and shifts](metadata.md#dates) |
 | `&$1d5h` | Estimated cost, 13 hours |
 | `&todo` | Status in lower-case ampersand form |
 

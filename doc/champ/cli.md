@@ -37,7 +37,7 @@ The second command finds labelled WBS work, not every task bullet. The fourth ex
 - `--config FILE` / `-u`: choose the main configuration.
 - `--grove NAME` / `-g`: override selected groves; repeat to select several.
 - `--max-order VALUE` / `-O`: cap effective order for plan; search currently collects without this cap.
-- `--reverse` / `-r`: highest-priority-first plan/search presentation instead of the default lowest first.
+- `--reverse` / `-r`: display plan/search results highest first. This also changes [which locations open](#edit-matching-locations).
 - `--details` / `-d`: additional details where supported; repeat for more detail in supporting commands.
 - `--verbose LEVEL` / `-v` and `--log FILE` / `-l`: logging controls.
 - `--scan` / `-s` and `--parse` / `-P`: diagnostic scan/parse switches; consult help and source before relying on them for normal discovery.
@@ -48,10 +48,12 @@ Results carry source text and file headings. Adjacent entries from the same file
 
 ## Edit matching locations
 
-Use `--edit` / `-e` with check, plan, or search. For plan/search, each matching file opens once in Helix at its highest-ranked result, independent of display reversal. `--number COUNT` / `-n` limits distinct files opened; it is not a general query-result limit.
+Use `--edit` / `-e` with check, plan, or search. For plan/search, champ visits matches in the opposite order from the display and opens each file once in Helix. By default this selects the highest-ranked match in each file. With `--reverse`, it selects the lowest-ranked match instead. The same traversal determines which files reach the `--number COUNT` / `-n` limit. This limit does not truncate printed query results.
+
+To open up to five files at their highest-ranked matches with order metadata, omit `--reverse`. The second command opens up to ten diagnostic locations, which can include multiple issues in one file.
 
 ```sh
-champ --config FILE pl --reverse --edit --number 5 '#'
+champ --config FILE pl --edit --number 5 '#'
 champ --config FILE ch --edit --number 10
 ```
 
@@ -64,8 +66,10 @@ Check opens ranked diagnostic locations; do not invoke edit options in an unatte
 | Plan/search `-o results.md` or `.txt` | Compact Markdown-style text without terminal color |
 | Plan/search `-o results.naft` | Structured file groups and entries |
 | Check `-o issues.naft` | Usual check report saved to a file |
-| Check `amp -o tree.md` | Linked AMP tree outline and node sections |
-| Check `amp -o tree.html` | Standalone expandable AMP tree report |
+| Check `-o tree.md` | Linked AMP tree outline and node sections |
+| Check `-o tree.html` | Standalone expandable AMP tree report |
+
+For check, the `.md` and `.html` extensions select the AMP tree report even without the `amp` argument. Use `ch -o issues.naft` for diagnostics.
 
 NAFT query reports group `Entry` nodes under `[File](name:...)`, with source text, one-based line number, and effective date when available. Plan entries include effective order; search entries include score with `--details`. Plan/search do not support HTML reports. Check does not accept `.txt` as its report extension.
 
@@ -78,7 +82,7 @@ In Helix with Markdown navigation support, use `gd` on a report link and `Ctrl-o
 
 ## Annotation checks
 
-Run `champ --config FILE ch` after editing AMP. Check selected groves and file locations before attributing issues to the change. Diagnostics include loading/configuration issues, unresolved and ambiguous references, and invalid annotations. A successful process exit does not by itself mean the report contains no issues.
+Run `champ --config FILE ch` after editing AMP. Check selected groves and file locations before attributing issues to the change. Diagnostics include loading/configuration issues, unresolved and ambiguous references, and invalid annotations. For automated checks, verify that a report was produced and inspect its `[Issues]` count. Champ can print a configuration parse error and help to standard error and still exit successfully.
 
 Folder diagnostic controls are documented under [LSP diagnostics](lsp.md#diagnostics-and-reloads) and apply to CLI checks too. Never suppress existing issues merely to make validation output look clean.
 

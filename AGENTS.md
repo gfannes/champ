@@ -82,4 +82,4 @@ Example work breakdown (illustrative, not an assignment):
 
 This file lives at the champ repository root. It does not automatically govern other AMP workspaces or grant access to them. Other workspaces need their own entry instructions linking shared AMP references and local conventions.
 
-Do not assume every agent loads `AGENTS.md` automatically or with identical scope. If it has not been loaded, explicitly ask the agent to read it. Documenting current Rovo Dev and Codex instruction loading and external read access remains part of the onboarding roadmap.
+Do not assume every agent loads `AGENTS.md` automatically or with identical scope. If it has not been loaded, explicitly ask the agent to read it. See the [agent checklist](doc/process/agent.md) for startup requests, instruction discovery, shared read access and handoff. The [build and test commands](README.md#build-and-test) apply to champ.

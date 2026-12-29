@@ -1,4 +1,4 @@
-# TODO Support AI agent onboarding for AMP and champ &=epic
+# WIP Support AI agent onboarding for AMP and champ &=epic &#0
 
 Outcome: a fresh Rovo Dev or Codex session can find the relevant references, interpret and edit AMP correctly, use champ, and resume a small piece of work without prior chat history.
 
@@ -33,7 +33,7 @@ Outcome: each topic has one authoritative home, with current behavior separated 
     - `doc/process/init.md`: the existing daily initialization checklist; retain personal choices as usage conventions and correct stale command/configuration references during review.
     - `doc/process/agent.md`: explicit startup requests, shared-reference access, agent instruction loading, approved execution, nested handoff, and distilling completed work. Keep it a practical checklist, not a second AMP specification.
     - `AGENTS.md`: thin repository entry point and local rules, linking to authoritative reference and process documentation.
-  - The reference split and correctness review were approved and performed. `doc/process/agent.md` remains planned; the onboarding process documentation and pilot are not complete.
+  - The reference split and correctness review were approved and performed. The [agent checklist](../../../doc/process/agent.md) now covers onboarding. Pilot validation remains pending.
   - AMP covers everything that impacts how information is stored and interpreted, including filesystem-to-node mapping, autodef, generated definitions, and file/folder scope such as `&.md`.
   - Champ covers CLI behavior, the query language, LSP, and champ grove configuration.
   - `doc/` contains correct documentation of available functionality or fixed specifications; TODOs and change/improvement annotations are allowed without treating proposed behavior as current fact.
@@ -76,70 +76,62 @@ Outcome: readers can distinguish AMP from champ and trust the retained reference
   - Checked source for plan defaults, ranking/display direction, date/worker filters, `fui.zon`, supported WBS levels, own versus descendant cost, and autodef/scope behavior.
   - Documented implementation limitations rather than changing code: exclusive workers, relative-order seeding, unused grove `autodef`/memory-limit fields, and plan-only `--max-order`.
   - Corrected inherited-worker LSP example and the initialization checklist's configuration path.
-  - Validation: ASCII, local Markdown links, and whitespace checks passed. Repository-only Markdown/Zig annotation scan reported 26 issues versus 27 in a matching HEAD baseline; no new diagnostic messages, and no issues against new reference pages or preserved targets. Cross-workspace references and interactive Helix behavior were not tested.
+  - Validation: ASCII, local Markdown links, and whitespace checks passed. Repository-only Markdown/Zig annotation scan reported 26 issues versus 27 in a matching HEAD baseline; no new diagnostic messages, and no issues against new reference pages or preserved targets. Cross-workspace references were not checked.
   - Focused cost/tree/plan-default tests passed. Broader `amp`/`query` filters ran 17 tests: 16 passed; the pre-existing `amp.parse` test expects obsolete `&?proj` WBS syntax and reports a leak on failure. No implementation or test files changed.
 - [x] Review remaining reference for loose material.
   - Retained historical notes/proposals in `misc/`, kept the documented daily checklist in `doc/process/`, and removed obsolete README fragments. Unrelated `wbs/` content was not reorganized.
 - [x] Update documentation entry points and links.
-  - README and `AGENTS.md` link to the new reference homes; LSP links use the neighboring query/configuration pages. Agent process documentation remains pending below.
+  - README and `AGENTS.md` link to the new reference homes; LSP links use the neighboring query/configuration pages.
 
 Acceptance: retained claims describe current behavior, proposals are explicitly identified, and moved documentation remains reachable through valid links.
 
-## WIP Complete the AMP and champ &&reference documentation &=story
+## DONE Complete the AMP and champ &&reference documentation &=story
 
 Outcome: a reader can author annotations and use champ without inferring essential rules from source code.
 
-- [/] Document AMP annotation syntax.
-  - Drafted `doc/amp/syntax/definition.md` and `relationship.md`; core forms checked against parsing and resolution code. Complete date-form coverage and validate examples before closing.
-- [/] Document AMP storage mapping and scope.
-  - Drafted `doc/amp/syntax/storage.md` from forest/parser behavior; validate opening-paragraph, folder, and source-comment examples end to end before closing.
-- [/] Document metadata inheritance and aggregation.
-  - Drafted `doc/amp/syntax/metadata.md`, including field-specific rules and implementation caveats; review illustrative aggregation cases before closing.
-- [/] Document champ configuration and defaults.
-  - Created `doc/champ/config.md`, including defaults, selection, file limits, unused fields, and links to AMP storage rules. Repository-scoped ZON loading exercised; full example validation remains pending.
-- [/] Document CLI and query behavior.
-  - Created `doc/champ/cli.md` and revised `query.md`; checked source for selectors, implicit filters, ranking, direction, aliases, and report formats. Exercise documented query/report examples before closing.
-- [ ] Add practical setup and usage examples.
-  - Include Helix/LSP setup and end-to-end annotation/discovery.
-  - Verify examples against the implementation.
+- [x] Document AMP annotation syntax.
+  - Linked `definition.md` to date forms, shifts and parsing limits in `doc/amp/syntax/metadata.md`. Checked `relationship.md` examples for references and wikilinks.
+  - `zig build` and `zig build test -Dtest-filter=amp.Date` passed. Temporary Markdown fixtures checked reported dates, aliases, workers, order, WBS, cost and all 11 status pairs with `champ pl` and `champ ch`.
+- [x] Document AMP storage mapping and scope.
+  - Verified folder and file metadata, aliases, dated and acronym names, heading and bullet scope in a temporary grove. Corrected the Zig example in `doc/amp/syntax/storage.md` after confirming that references after TODO are ignored.
+- [x] Document metadata inheritance and aggregation.
+  - Added matching results to `doc/amp/syntax/metadata.md` for dates, workers, order, cost, status, WBS and a reference outside the folder. Checked descendant cost accumulation in `Node.aggregate` by source inspection.
+  - First Markdown bullet unexpectedly matched the heading's story and cost filters. Documented the observed limitation. Cause and any implementation change remain outside this pass.
+  - Both `autodef` and `AMP cost` test filters passed. The example grove had no annotation issues.
+- [x] Document champ configuration and defaults.
+  - Verified both ZON examples in `doc/champ/config.md` with temporary groves and an isolated home. Checked selection overrides, missing and empty lists, unknown names, worker defaults, extensions and file limits. Corrected the documented selection requirement.
+  - LSP implementation requests picked up changes to `fui.zon` and reverted to plan defaults with no `.extra`.
+- [x] Document CLI and query behavior.
+  - Verified aliases, filters, ranking, reversal and report formats in temporary groves. Updated `doc/champ/cli.md` for check reports, configuration errors and edit order. A stand-in for `hx` recorded the highest-ranked match by default and the lowest with `--reverse` for both plan and search.
+  - Documented an unexpected direct worker match in `doc/champ/query.md` alongside the [first-child issue](../../first-child.md). Both `cfg` and `plan defaults` test filters passed.
+- [x] Add practical setup and usage examples.
+  - Linked the [release walkthrough](../../../doc/champ/start.md) from README and updated the [Helix setup](../../../doc/champ/lsp.md#helix-setup) to use the same scoped configuration.
+  - Verified zero issues, default plan, WBS and Done queries in a temporary grove. In an isolated Helix 25.07.1 session, verified workspace search, definition jump, return and an unresolved reference warning that cleared on save. The fresh-agent pilot remains separate.
 
 Acceptance: examples and documented defaults have been checked, essential semantics have one authoritative description, and any unresolved implementation behavior is explicitly identified.
 
-## TODO Provide thin agent onboarding &&instructions &=story
+## WIP Provide thin agent onboarding &&instructions &=story
 
 Outcome: agents receive a small entry point with task-specific reading routes instead of a second AMP specification.
 
-- [ ] Document agent instruction loading and external access.
-  - Use current Rovo Dev and Codex documentation to describe supported instruction loading and scope.
-  - Explain how to grant read access to shared guidance outside the workspace, including session/launch constraints and what to do when access is blocked; do not require write access just to read references.
-  - Identify any undocumented or untested behavior rather than assuming both agents work identically.
-- [ ] Document the explicit agent startup request.
-  - Agreed baseline: explicitly ask the agent to read the workspace `AGENTS.md` and selected work item, follow relevant reading routes, and summarize current state, unresolved decisions, and the next action requiring approval.
-  - State whether the session is read-only or specify the approved task and permitted edits; reading a recorded plan does not authorize execution.
-  - Do not depend on automatic instruction loading. Document loading and access separately; saved prompts and other startup optimizations can wait until the basic system works.
+- [x] Document agent instruction loading and external access.
+  - The [agent checklist](../../../doc/process/agent.md) links the OpenAI and Atlassian guides. Codex CLI 0.180.0 help confirms that `--add-dir` grants writes. The profile example has not been applied.
+  - Rovo Dev CLI requested authentication before showing run help. External read access and automatic loading remain untested. No read-only sibling-directory option was verified for Rovo Dev.
+- [x] Document the explicit agent startup request.
+  - The checklist starts read-only and shows how to specify approved edits and checks. Both tools still need fresh-session trials.
 - [/] Create repository `AGENTS.md`.
   - Provide orientation and reading routes for editing AMP, using champ, and changing champ itself.
   - [x] Create bootstrap `AGENTS.md`
   - [ ] Review and finalize `AGENTS.md`.
     - Incorporate the documentation rework and pilot feedback before closing the epic.
-- [ ] Add agent working rules.
-  - Preserve identifiers and references; follow local conventions.
-  - Distinguish proposals from current behavior and seek approval before executing planned work.
-- [ ] Link verified validation commands.
-  - Cover builds, targeted tests, and annotation checks.
-  - Explain which checks apply to documentation-only changes.
-- [ ] Document shared AMP guidance across workspaces.
-  - Agreed: use the common champ checkout location; repository layouts are the same across machines, so no per-machine discovery mechanism is needed.
-  - Explicit startup requests identify shared guidance through `champ/AGENTS.md` and its relevant reading routes, alongside the current workspace's local instructions and selected work item.
-  - Distinguish shared AMP references from champ-repository-specific rules; do not copy the specification or assume champ-local conventions apply elsewhere.
-  - If shared guidance is inaccessible, report the limitation so read access can be configured; a link does not itself grant access.
-  - Do not modify other workspaces in this epic.
-- [ ] Document nested work-item handoff.
-  - Agreed: keep information and status together in the nested work breakdown; no dedicated `Current state` section or separate handoff document.
-  - Use status annotations to identify DONE/TODO/WIP work, blockers, and decision points so a fresh session can see where work stopped.
-  - Keep decisions, changed files, validation evidence, limitations, and approval constraints as unmarked child bullets under the relevant work items; avoid duplicate summaries and session logs.
-  - Once a substantial body of work is complete, rework it into a concise information nugget, potentially moving it to `doc/` when it meets the documentation conventions. Preserve useful outcomes and any unfinished work; reorganization still requires approval.
-  - Keep this a documentation convention, not a workflow automation project.
+- [x] Add agent working rules.
+  - Retained identifier preservation, local conventions and approval boundaries in `AGENTS.md`. Linked the checklist from there and the README.
+- [x] Link verified validation commands.
+  - The checklist links the champ build and test commands and scoped configuration. It separates documentation checks from implementation tests.
+- [x] Document shared AMP guidance across workspaces.
+  - Use the common champ checkout for references and the working repository for local rules. Report blocked reads. Other workspaces remain outside the permitted edits.
+- [x] Document nested work-item handoff.
+  - Keep decisions and validation under the relevant task. Condense completed work without losing unresolved questions or approval constraints.
 
 Acceptance: instructions stay concise, link to authoritative references, and explain startup and handoff without depending on this conversation or undocumented machine-specific assumptions.
 
