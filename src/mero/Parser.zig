@@ -181,27 +181,29 @@ fn appendToText(self: *Self, n: *Node, term: Term) !void {
     }
 }
 
+const PendingText = struct {
+    const My = @This();
+
+    outer: *Self,
+    n: *Node,
+    maybe_text: ?Term = null,
+
+    fn commit(my: *My) !void {
+        if (my.maybe_text) |text| {
+            try my.outer.appendToText(my.n, text);
+            my.maybe_text = null;
+        }
+    }
+    fn push(my: *My, token: tkn.Token) void {
+        if (my.maybe_text) |*text|
+            text.word.len += token.word.len
+        else
+            my.maybe_text = Term{ .word = token.word, .kind = .Text };
+    }
+};
+
 fn pop_md_text(self: *Self, n: *Node) !void {
-    var text = struct {
-        const My = @This();
-
-        outer: *Self,
-        n: *Node,
-        maybe_text: ?Term = null,
-
-        fn commit(my: *My) !void {
-            if (my.maybe_text) |text| {
-                try my.outer.appendToText(my.n, text);
-                my.maybe_text = null;
-            }
-        }
-        fn push(my: *My, token: tkn.Token) void {
-            if (my.maybe_text) |*text|
-                text.word.len += token.word.len
-            else
-                my.maybe_text = Term{ .word = token.word, .kind = .Text };
-        }
-    }{ .outer = self, .n = n };
+    var text = PendingText{ .outer = self, .n = n };
 
     var check_for_bullet_or_section: bool = true;
 
@@ -321,45 +323,33 @@ fn pop_txt_text(self: *Self, n: *Node) !void {
 
 // &todo: handle multiline comments
 fn pop_nonmd_code_comment_text(self: *Self, n: *Node) !void {
-    var found_comment = false;
-    while (true) {
-        if (!found_comment) {
-            if (self.pop_nonmd_comment_term()) |comment| {
-                try self.appendToText(n, comment);
-                found_comment = true;
+    if (self.pop_nonmd_code_term()) |code|
+        try self.appendToText(n, code);
 
-                while (self.pop_amp_term()) |amp| {
-                    try self.appendToText(n, amp);
+    if (self.pop_nonmd_comment_term()) |comment| {
+        try self.appendToText(n, comment);
 
-                    if (self.pop_nonmd_whitespace_term()) |whitespace|
-                        try self.appendToText(n, whitespace);
+        // Only a leading marker opts this line into AMP parsing.
+        var text = PendingText{ .outer = self, .n = n };
+        const first = self.pop_amp_term() orelse self.pop_capital_term();
+        if (first) |marker| try self.appendToText(n, marker);
+        while (self.tokenizer.peek()) |token| {
+            if (is_newline(token)) break;
+            if (first != null and is_whitespace(self.tokenizer.current().?)) {
+                if (self.pop_amp_term() orelse self.pop_capital_term()) |marker| {
+                    try text.commit();
+                    try self.appendToText(n, marker);
+                    continue;
                 }
-
-                continue;
             }
-            if (self.pop_nonmd_code_term()) |code| {
-                try self.appendToText(n, code);
-                continue;
-            }
-        } else if (self.pop_capital_term()) |capital| {
-            try self.appendToText(n, capital);
-            continue;
-        } else if (self.pop_nonmd_text_term()) |text| {
-            try self.appendToText(n, text);
-            continue;
+            text.push(token);
+            self.tokenizer.commit_peek();
         }
-
-        if (self.pop_newline_term()) |newline| {
-            try self.appendToText(n, newline);
-            break;
-        }
-
-        // This point should only be reached when everything is parsed
-        if (self.tokenizer.peek()) |token| {
-            std.debug.print("Unexpected token for nonmd '{s}'\n", .{token.word});
-            return Error.CouldNotParse;
-        } else break;
+        try text.commit();
     }
+
+    if (self.pop_newline_term()) |newline|
+        try self.appendToText(n, newline);
 }
 
 fn pop_newline_term(self: *Self) ?Term {
@@ -545,27 +535,6 @@ fn pop_md_wikilink_term(self: *Self) ?Term {
     return null;
 }
 
-// Only called after Comment and potentially Amp was already found
-fn pop_nonmd_text_term(self: *Self) ?Term {
-    if (self.tokenizer.peek()) |first_token| {
-        if (is_newline(first_token))
-            return null;
-
-        var text = Term{ .word = first_token.word, .kind = .Text };
-        self.tokenizer.commit_peek();
-
-        while (self.tokenizer.peek()) |token| {
-            if (is_newline(token))
-                break;
-
-            self.tokenizer.commit_peek();
-            text.word.len += token.word.len;
-        }
-        return text;
-    }
-    return null;
-}
-
 fn pop_txt_text_term(self: *Self, accept_initial_amp: bool) ?Term {
     if (self.tokenizer.peek()) |first_token| {
         if (is_newline(first_token) or (!accept_initial_amp and is_amp_start(self.tokenizer.current(), first_token)))
@@ -603,26 +572,6 @@ fn pop_nonmd_comment_term(self: *Self) ?Term {
         }
 
         return comment;
-    }
-    return null;
-}
-
-fn pop_nonmd_whitespace_term(self: *Self) ?Term {
-    if (self.tokenizer.peek()) |first_token| {
-        if (!is_whitespace(first_token))
-            return null;
-
-        var whitespace = Term{ .word = first_token.word, .kind = .Whitespace };
-        self.tokenizer.commit_peek();
-
-        while (self.tokenizer.peek()) |token| {
-            if (is_whitespace(token)) {
-                self.tokenizer.commit_peek();
-                whitespace.word.len += token.word.len;
-            } else break;
-        }
-
-        return whitespace;
     }
     return null;
 }
@@ -1045,4 +994,42 @@ test "mero.Parser.parse()" {
 
         try tree.dfsAll(&cb);
     }
+}
+
+test "source comment markers require a leading marker on each line" {
+    const ut = std.testing;
+    const comment = "//";
+    const content =
+        comment ++ " TODO Implement &project with order &#10\n" ++
+        comment ++ " const Widget &value = current;\n" ++
+        comment ++ "&project TODO Implement with order &#10\n" ++
+        comment ++ " Ordinary prose mentioning &project and TODO\n" ++
+        comment ++ " & ignore &missing\n" ++
+        "run(); " ++ comment ++ "   WIP handle x&ignored and &project.\n" ++
+        comment ++ " &project later TODO";
+    var tree = Tree.init(ut.allocator);
+    defer {
+        for (tree.nodes.items) |*node| node.data.deinit();
+        tree.deinit();
+    }
+    const file = try tree.addChild(null);
+    file.data.* = .{
+        .a = ut.allocator,
+        .type = .{ .file = .{ .language = .Cish } },
+        .content = content,
+    };
+    var parser = try Self.init(ut.allocator, file.id, &tree);
+    try parser.parse();
+    const expected = [_][]const u8{
+        "TODO", "&project", "&#10",     "&project", "TODO", "&#10",
+        "WIP",  "&project", "&project", "TODO",
+    };
+    var i: usize = 0;
+    for (parser.terms().items) |term| {
+        if (term.kind != .Amp and term.kind != .Capital) continue;
+        try ut.expect(i < expected.len);
+        try ut.expectEqualStrings(expected[i], term.word);
+        i += 1;
+    }
+    try ut.expectEqual(expected.len, i);
 }

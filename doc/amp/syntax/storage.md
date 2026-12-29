@@ -73,15 +73,18 @@ Markdown headings establish section nesting; indentation establishes nested bull
 
 Backtick code and formula terms are not ordinary live annotation terms. Keep illustrative AMP examples in code spans or fenced blocks.
 
-Champ also extracts annotations from supported source comments. In Zig, put AMP tokens immediately after the line comment marker and before the status keyword or prose. With a visible `&&project` definition, this creates a Todo that references `project`.
+Champ reads AMP in a source line comment when the first token after the delimiter and optional whitespace is an AMP annotation or a recognized uppercase status keyword. Later markers can follow prose on that line. Each new line needs its own leading marker.
+
+With a visible `&&project` definition, both comments below create a Todo linked to `project` with order 10.
 
 ```zig
-// &project TODO Implement the approved behavior.
+// TODO Implement &project with order &#10
+// &project TODO Implement with order &#10
 ```
 
-In `// TODO Implement the approved behavior. &project`, champ recognizes the Todo but treats the trailing reference as text.
+Champ ignores markers in comments that start with ordinary prose or commented-out code, such as `// See &project` and `// const Widget &value = current;`.
 
-Comment recognition is language-specific. do not assume arbitrary block-comment forms work. File loading and supported extensions are champ concerns; see [configuration](../../champ/config.md).
+Comment recognition is language-specific. Do not assume arbitrary block-comment forms work. File loading and supported extensions are champ concerns. See [configuration](../../champ/config.md).
 
 ## Restructuring checklist
 
