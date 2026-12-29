@@ -55,7 +55,6 @@ direct_ancestor_count: usize = 0,
 meta: ?Meta = null,
 self_worker_count: usize = 0,
 
-order_offset: i32 = 0,
 order_min: i32 = std.math.maxInt(i32),
 order_min_locked: bool = false,
 my_cost: u32 = 0,
@@ -90,7 +89,7 @@ pub fn isDone(self: Self) bool {
 }
 
 pub fn order(self: Self) i32 {
-    return self.order_offset +| self.order_min;
+    return self.order_min;
 }
 
 // Checks the first location kind
@@ -133,13 +132,9 @@ pub fn aggregate(self: *Self, other: *Self) !void {
 
             if (self.meta) |*self_meta| {
                 if (other_meta.order) |ordr| {
-                    if (ordr.relative) {
-                        self.order_offset += ordr.value;
-                    } else {
-                        if (!self.order_min_locked) {
-                            self.order_min = @min(self.order_min, ordr.value);
-                            self.order_min_locked = ordr.is_exclusive;
-                        }
+                    if (!self.order_min_locked) {
+                        self.order_min = @min(self.order_min, ordr.value);
+                        self.order_min_locked = ordr.is_exclusive;
                     }
                 }
                 for (other_meta.workers.items) |worker| {

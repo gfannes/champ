@@ -8,7 +8,7 @@ Keep the initial restriction to avoid treating C++ references in commented-out c
 - [x] Parse all markers on qualifying comment lines.
   - Updated `pop_nonmd_code_comment_text` in `src/mero/Parser.zig`. Preserve language-specific comment recognition, source positions and ordinary AMP token boundaries.
 - [x] Verify discovery and diagnostics for source comments.
-  - Updated the [source comment examples](../../doc/amp/syntax/storage.md#markdown-and-source-comments) after verifying the behavior.
+  - Updated the &syntax:storage source comment examples after verifying the behavior.
   - With `&&:project` defined, `champ pl project '#10' '[ ]'` found both Todos. Replacing each reference separately produced an unresolved diagnostic at line 1, column 19 or line 2, column 4.
   - Build and focused regression tests passed. The full suite reproduced the baseline `amp.parse` failure and leak in `src/amp/parse.zig`.
 

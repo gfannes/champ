@@ -9,7 +9,7 @@ Metadata is attached to AMP nodes from their source context. File-opening and fo
 | Status | Attached to the node; ancestor status is not copied into it |
 | WBS | Attached to the node; not inferred from a status or copied from ancestors |
 | Workers | Direct assignments plus unique worker names from ancestors |
-| Order | Effective minimum absolute order plus relative offsets, subject to exclusive-order locking |
+| Order | Minimum absolute order, subject to exclusive-order locking |
 | Date | Earliest attached or ancestor date |
 | Cost | Direct cost accumulated on the node; descendant costs tracked separately on ancestors |
 
@@ -17,14 +17,13 @@ When several metadata sources update one node, scalar metadata slots retain the 
 
 ## Worked example
 
-In the [report example](storage.md#worked-example), all four bullets remain Todo under the WIP heading. All have effective date 2026-02-01, including Draft with its later April date. All match `@alex` through the folder. Only Draft also matches `@@sam` through its direct assignment.
+In the [report example](storage.md#worked-example), all three bullets remain Todo under the WIP heading. All have effective date 2026-02-01, including Draft with its later April date. All match `@alex` through the folder. Only Draft also matches `@@sam` through its direct assignment.
 
 | Bullet | Effective order | Reason |
 | --- | --- | --- |
 | Plain | 10 | The file's 10 is lower than the folder's 20. |
 | Draft | 10 | The same minimum applies. |
 | Publish | 30 | The exclusive order locks out both ancestor values. |
-| Offset | 5 | The direct relative value seeds the minimum. See [order](#order). |
 
 A separate Todo outside `team` that references `&release` also gets order 10, the February date and worker `alex` through the reference.
 
@@ -32,7 +31,7 @@ A separate Todo outside `team` that references `&release` also gets order 10, th
 
 Draft has a direct cost of three hours. With a cutoff of `2099-12-31`, `champ pl release @alex '$3' 2099-12-31` returns only Draft in this example. The heading's two hours and its descendants' estimates are kept separate.
 
-## WBS
+## &&WBS
 
 The implemented levels, from smallest to largest, are:
 
@@ -42,23 +41,21 @@ task, story, epic, area, project, program, portfolio
 
 Use tokens such as `&=story`. A TODO bullet without WBS metadata remains a task by authoring convention, but does not acquire `&=task` automatically. Champ's `=story` query matches Story and larger explicitly labelled levels; see [queries](../../champ/query.md).
 
-## Workers
+## &&Worker
 
 Use `&@alex` to assign a worker and `&&@alex` to define that worker. An absolute worker reference selects a specific definition, but the assignment name used for filtering is the final path component. Worker-name comparisons for filtering are case-sensitive.
 
 Workers from ancestors are appended uniquely by name; direct assignments are tracked separately for champ's `@@` selectors. Do not rely on exclusive-worker inheritance: the parser accepts `&^@alex`, but `Meta.appendWorker` does not preserve its exclusivity flag. This is a current implementation limitation, not supported replacement semantics.
 
-## Order
+## &&Order
 
-`&#10` supplies an absolute order; `&#+5` and `&#-5` supply signed relative offsets. Aggregation adds relative offsets and takes the minimum absolute order it encounters. `&^#10` locks further absolute-order inheritance; it does not stop relative offsets. Relative and exclusive order cannot be combined in one token.
+`&#10` supplies an absolute order. Use digits without a sign. Champ reports `RelativeOrderUnsupported` for signed orders such as `&#+5` and `&#-5`, including signed orders with the exclusive marker. A rejected token contributes no order.
 
-Effective order uses saturating addition of the accumulated offset and absolute minimum. With no order, the minimum starts at the largest signed 32-bit value. Multiple competing exclusive orders depend on ancestor traversal; do not use them to imply a documented nearest-parent override.
-
-Current implementation caveat: `Node.updateMeta` seeds `order_min` from direct order values, including relative ones, while ancestor aggregation also adds relative offsets. Do not assume a local offset without an absolute base behaves like an ordinary zero-based priority. Resolve intended behavior before depending on such cases.
+The effective order is the minimum of the node's order and the ancestor orders considered during aggregation. An exclusive order such as `&^#10` stops further order inheritance. When several ancestors have exclusive orders, traversal order matters. With no order, the effective value is the largest signed 32-bit integer.
 
 Order is metadata, not an execution dependency. Champ's status tiers and display direction are described in [result ordering](../../champ/query.md#result-order), not by the unimplemented model in `misc/priority.md`.
 
-## Dates
+## &&Date
 
 Use `&2026-12-22` for an unambiguous calendar day. Every date needs a year of at least 1970. A lowercase `y` introduces a year number. Values below 100 count from 2000.
 
@@ -92,7 +89,7 @@ A recognizable date in a file path can also supply file-level date metadata. The
 
 Aggregation retains the earliest date from the node and its ancestors. It is not necessarily a deadline inherited from the closest parent. Champ uses this effective date for its query cutoff; undated nodes remain eligible.
 
-## Cost
+## &&Cost
 
 Costs use integer hours or joined duration components:
 
@@ -106,7 +103,7 @@ These all mean 13 hours. A day is 8 hours, a week 5 workdays, and a month 4 work
 
 Direct contributions accumulate into `my_cost`. Each node's direct cost also contributes to its transitive ancestors' `child_costs`; descendant cost is not copied into their own direct estimate. A champ cost filter checks direct cost, not the combined total.
 
-## Status and active work
+## &&Status and active work
 
 A parent's WIP status does not change a child's own TODO status. Champ can nevertheless rank Questions and Blockers under WIP ancestors as active. Do not confuse that ranking rule with status inheritance.
 

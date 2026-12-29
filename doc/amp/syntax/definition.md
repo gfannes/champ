@@ -36,7 +36,7 @@ The file node is available as `:project:report`, `:project:summary`, `:archive:r
 | --- | --- |
 | `&=story` | WBS level |
 | `&#10` | Absolute order |
-| `&#+5` or `&#-5` | Relative order offset |
+| `&#+5` or `&#-5` | Invalid [signed order](metadata.md#order) |
 | `&^#10` | Exclusive absolute order |
 | `&2026-12-22` | [Date and shifts](metadata.md#dates) |
 | `&$1d5h` | Estimated cost, 13 hours |

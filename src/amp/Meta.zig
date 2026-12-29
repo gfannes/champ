@@ -10,7 +10,6 @@ pub const Date = @import("Date.zig");
 pub const Cost = @import("Cost.zig");
 pub const Order = struct {
     value: i32,
-    relative: bool,
     is_exclusive: bool = false,
 };
 pub const Worker = struct {
@@ -110,7 +109,6 @@ pub fn write(self: Self, parent: *rubr.naft.Node) void {
         n.attr("cost", cost.value);
     if (self.order) |order| {
         n.attr("order", order.value);
-        n.attr("relative", order.relative);
         n.attr("is_exclusive", order.is_exclusive);
     }
     for (self.workers.items) |worker| {

@@ -60,7 +60,6 @@ In `team/10-report.md`, keep the first two lines together:
 - [ ] Plain
 - [ ] Draft &2026-04-01 &$3 &@sam
 - [ ] Publish &^#30
-- [ ] Offset &#+5
 ```
 
 The generated file path is `:example:team:report`. Both `:example:team:summary` and `:archive:report` name that file. The heading defines `:example:team:report:release`. A sibling file in `team` with only a plain Todo bullet gets the folder's order 20 and March date. The report's opening paragraph supplies order 10 and the earlier February date to its tasks. See the [aggregation results](metadata.md#worked-example).

@@ -9,7 +9,7 @@ pub const Error = error{
     InvalidPrio,
     InvalidWorker,
     InvalidWbs,
-    CannotBeRelativeAndExclusive,
+    RelativeOrderUnsupported,
 };
 
 pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
@@ -21,10 +21,10 @@ pub fn parse(strange: *rubr.strng.Strange, meta: *Meta) !?Path {
             _ = strange.popAll();
             return null;
         } else if (strange.popChar('#')) {
-            const relative = if (strange.front()) |ch| ch == '+' or ch == '-' else false;
-            if (relative and is_exclusive)
-                return error.CannotBeRelativeAndExclusive;
-            meta.order = Meta.Order{ .value = strange.popInt(i32) orelse return error.InvalidOrder, .relative = relative, .is_exclusive = is_exclusive };
+            if (strange.front()) |ch| {
+                if (ch == '+' or ch == '-') return error.RelativeOrderUnsupported;
+            }
+            meta.order = .{ .value = strange.popInt(i32) orelse return error.InvalidOrder, .is_exclusive = is_exclusive };
             return null;
         } else if (strange.popChar('=')) {
             meta.wbs = Meta.Wbs.parse(strange, .{});
@@ -160,6 +160,25 @@ test "worker paths distinguish definitions from assignments" {
     try std.testing.expectEqualStrings("lander", meta.workers.items[0].name);
 }
 
+test "AMP order rejects signed values without replacing absolute order" {
+    var meta = Meta.init(std.testing.allocator);
+    defer meta.deinit();
+
+    var absolute = rubr.strng.Strange{ .content = "&#10" };
+    try std.testing.expect(try parse(&absolute, &meta) == null);
+    try std.testing.expectEqual(Meta.Order{ .value = 10 }, meta.order.?);
+
+    for ([_][]const u8{ "&#+5", "&#-5", "&#+0", "&#-0", "&^#+5", "&^#-5" }) |token| {
+        var input = rubr.strng.Strange{ .content = token };
+        try std.testing.expectError(error.RelativeOrderUnsupported, parse(&input, &meta));
+        try std.testing.expectEqual(Meta.Order{ .value = 10 }, meta.order.?);
+    }
+
+    var exclusive = rubr.strng.Strange{ .content = "&^#30" };
+    try std.testing.expect(try parse(&exclusive, &meta) == null);
+    try std.testing.expectEqual(Meta.Order{ .value = 30, .is_exclusive = true }, meta.order.?);
+}
+
 test "amp.parse" {
     const ut = std.testing;
 
@@ -182,7 +201,6 @@ test "amp.parse" {
 
         .{ .repr = "&$123", .exp = "&_cost:123" },
         .{ .repr = "&#123", .exp = "&_order:123" },
-        .{ .repr = "&#-123", .exp = "&_order:-123" },
         .{ .repr = "&@geert", .exp = "&@geert" },
         .{ .repr = "&^@geert", .exp = "&^@geert" },
         .{ .repr = "&?proj", .exp = "&_wbs:project" },
