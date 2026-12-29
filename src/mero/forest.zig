@@ -677,9 +677,6 @@ pub const Forest = struct {
 
                 kind: Kind,
 
-                // &cleanup meta and autodef_stage and updateMeta in defer and commitAutodef
-                meta: amp.Meta,
-
                 autodef_stage: ?AutodefStage = null,
 
                 is_metadata_file: bool = false,
@@ -717,15 +714,12 @@ pub const Forest = struct {
 
                 if (!before) {
                     my.is_file_metadata = false;
-                    var info = my.info_path.pop();
-                    if (info) |*i| {
-                        try my.commitAutodef(i);
-                        i.meta.deinit();
-                    }
+                    var info = my.info_path.pop().?;
+                    try my.commitAutodef(&info);
                     return false;
                 }
 
-                // Inherit all Info data except amp_node and autodef_stage
+                // Only a pending folder definition moves to the opening paragraph.
                 if (rubr.slc.lastPtr(my.info_path.items)) |last| {
                     if (last.kind == .folder and last.autodef_stage != null and
                         n.type == .file and amp.is_folder_metadata_fp(n.filepath))
@@ -737,33 +731,17 @@ pub const Forest = struct {
                             try my.commitAutodef(last);
                     }
                     var info: Info = last.*;
-                    info.amp_node = null; // Do not inherit amp_node
-                    last.autodef_stage = null; // Take ownership of autodef_stage and meta to ensure it will be added only once via commitAutodef()
-                    last.meta = .{ .a = my.env.a };
+                    info.amp_node = null;
+                    last.autodef_stage = null;
                     try my.info_path.append(my.env.a, info);
                 } else {
-                    try my.info_path.append(my.env.a, .{ .kind = .text, .meta = .{ .a = my.env.a } });
+                    try my.info_path.append(my.env.a, .{ .kind = .text });
                 }
                 const info: *Info = rubr.slc.lastPtrUnsafe(my.info_path.items);
 
+                var meta = amp.Meta.init(my.env.a);
+                defer meta.deinit();
                 var push_to_parents: bool = false;
-                defer {
-                    // Do not use `info`, this pointer might be invalid due to recursive calls hereunder
-                    const i: *Info = rubr.slc.lastPtrUnsafe(my.info_path.items);
-                    if (i.amp_node) |an| {
-                        std.log.debug("pp {} {} {any}", .{ an, push_to_parents, i.* });
-                        if (n.amp_node == null)
-                            n.amp_node = an;
-                        if (push_to_parents and i.file_autodef == null)
-                            my.setParentAmpNodes(an, entry.id) catch {};
-                        my.amp_tree.updateMeta(an, i.meta) catch {};
-                        if (my.parentAmpNode(1)) |parent_an| {
-                            std.log.debug("parent_an {any}", .{parent_an});
-                            _ = my.amp_tree.addAncestralDependency(an, parent_an) catch {};
-                        }
-                    }
-                }
-
                 switch (n.type) {
                     .folder => |folder| {
                         my.grove_id = folder.grove_id orelse my.grove_id;
@@ -826,8 +804,8 @@ pub const Forest = struct {
 
                         if (true) {
                             if (amp.Date.findDate(n.filepath, .{ .strict_end = false, .allow_yyyy = false })) |date| {
-                                info.meta.date = date;
-                                std.log.debug("Found date {f}, setting into {f}", .{ date, info.meta });
+                                meta.date = date;
+                                std.log.debug("Found date {f}, setting into {f}", .{ date, meta });
                             }
                         }
 
@@ -835,7 +813,7 @@ pub const Forest = struct {
                         // - when it starts with a lowercase, it is a task that is still todo
                         // - use folder path as amp path
 
-                        if (info.meta.hasData())
+                        if (meta.hasData())
                             create_amp_node = true;
 
                         if (!info.is_metadata_file) {
@@ -890,7 +868,7 @@ pub const Forest = struct {
 
                                 // &meta Parse both amp.Path and amp.Meta
                                 // Also check other terms: captials, checkbox, ...
-                                if (amp.parse(&strange, &info.meta)) |maybe_ap_| {
+                                if (amp.parse(&strange, &meta)) |maybe_ap_| {
                                     var maybe_ap = maybe_ap_;
                                     if (maybe_ap) |*ap| {
                                         defer ap.deinit();
@@ -974,6 +952,16 @@ pub const Forest = struct {
                     },
                 }
 
+                // Recursive folder traversal can reallocate info_path.
+                const current = rubr.slc.lastPtrUnsafe(my.info_path.items);
+                if (current.amp_node) |an| {
+                    if (n.amp_node == null) n.amp_node = an;
+                    if (push_to_parents and current.file_autodef == null)
+                        try my.setParentAmpNodes(an, entry.id);
+                    try my.amp_tree.updateMeta(an, meta);
+                    if (my.parentAmpNode(1)) |parent_an|
+                        _ = try my.amp_tree.addAncestralDependency(an, parent_an);
+                }
                 return true;
             }
 
@@ -1024,7 +1012,6 @@ pub const Forest = struct {
                 if (n.amp_node == null)
                     n.amp_node = amp_node;
                 info.amp_node = amp_node;
-                try my.amp_tree.updateMeta(amp_node, info.meta);
             }
 
             fn setParentAmpNodes(my: *My, amp_node: amp.Tree.Id, mero_id: mero.Tree.Id) !void {
@@ -1161,3 +1148,60 @@ pub const Forest = struct {
         return null;
     }
 };
+
+test "first child keeps its own metadata under a heading" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "", "\n" }) |gap| {
+        for ([_]bool{ false, true }) |reverse| {
+            for ([_]bool{ false, true }) |explicit| {
+                const first = if (explicit) "- [ ] First &=task &$3" else "- [ ] First";
+                const second = "- [ ] Second";
+                const content = try std.fmt.allocPrint(a, "&&:project\n\n# WIP Prepare &&release &=story &$2\n{s}{s}\n{s}\n", .{
+                    gap, if (reverse) second else first, if (reverse) first else second,
+                });
+                defer a.free(content);
+
+                var forest = Forest{ .env = .{ .a = a } };
+                try forest.init();
+                defer forest.deinit();
+                const tree = &forest.mero_tree;
+                const root = try tree.addChild(null);
+                root.data.* = .{ .a = a, .type = .{ .folder = .{ .grove_id = 0 } }, .filepath = "project" };
+                const file = try tree.addChild(root.id);
+                file.data.* = .{ .a = a, .type = .{ .file = .{ .language = .Markdown } }, .filepath = "project/test.md", .content = content };
+                var parser = try mero.Parser.init(a, file.id, tree);
+                try parser.parse();
+                var scope: rubr.profile.Scope = .{ .a = a, .io = std.testing.io };
+                try scope.init(5);
+                defer scope.deinit();
+                try scope.start(.{ .ix = 0, .name = "fixture" });
+                try forest.analyze(&scope);
+
+                const nodes = &forest.amp_tree.tree;
+                const project = tree.childIds(file.id)[0];
+                const section = tree.childIds(file.id)[1];
+                const release = nodes.cptr(tree.cptr(section).amp_node.?);
+                try std.testing.expectEqual(.Wip, release.meta.?.status.?.kind);
+                try std.testing.expectEqual(.Story, release.meta.?.wbs.?.kind);
+                try std.testing.expectEqual(2, release.my_cost);
+                const bullets = tree.childIds(section);
+                try std.testing.expectEqual(2, bullets.len);
+                for (bullets, 0..) |id, i| {
+                    const child = nodes.cptr(tree.cptr(id).amp_node.?);
+                    const meta = child.meta.?;
+                    try std.testing.expectEqual(.Todo, meta.status.?.kind);
+                    if (explicit and i == @intFromBool(reverse)) {
+                        try std.testing.expectEqual(.Task, meta.wbs.?.kind);
+                        try std.testing.expectEqual(3, child.my_cost);
+                    } else {
+                        try std.testing.expect(meta.wbs == null and meta.cost == null);
+                        try std.testing.expectEqual(0, child.my_cost);
+                    }
+                }
+                const extra: u32 = if (explicit) 3 else 0;
+                try std.testing.expectEqual(extra, release.child_costs);
+                try std.testing.expectEqual(2 + extra, nodes.cptr(tree.cptr(project).amp_node.?).child_costs);
+            }
+        }
+    }
+}

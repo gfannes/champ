@@ -65,7 +65,7 @@ Without a worker selector, unassigned nodes match, as do nodes assigned directly
 
 Worker selectors are alternatives and compare assignment names case-sensitively. For example, `@alex @@sam` matches inherited/direct `alex` or direct `sam`. Explicit worker selectors do not automatically retain unassigned nodes. With no worker metadata container at all, explicit worker selectors do not match that node.
 
-**First-child limitation.** In Markdown, the first nested bullet can match a direct metadata filter even when only its parent carries the annotation. For example, with `&@alex` on a parent bullet and two unassigned child bullets, `@alex` matched all three, while `@@alex` matched the parent and first child. Check the source before concluding that the child explicitly assigns a worker. See the [WBS and cost example](../amp/syntax/metadata.md#worked-example) for the same issue.
+For example, with `&@alex` on a parent bullet and two unassigned child bullets, `@alex` matches all three. Only the parent matches `@@alex`.
 
 ### Date
 

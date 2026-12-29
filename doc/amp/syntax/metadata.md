@@ -27,9 +27,9 @@ In the [report example](storage.md#worked-example), all three bullets remain Tod
 
 A separate Todo outside `team` that references `&release` also gets order 10, the February date and worker `alex` through the reference.
 
-**Markdown limitation.** In this example, champ also matches Plain, the first bullet, for both `=story` and `$2` even though only the heading declares those values. Moving Draft to first place moves the story match to Draft. A blank line after the heading did not prevent the story match in a separate check. This behavior is specific to the observed source layout. The ancestor aggregation code does not copy WBS or direct cost. Check the first bullet when interpreting results.
+Only the heading matches `=story`. It has two hours of direct cost and three hours of descendant cost from Draft. Plain and Publish have no direct cost. The report receives five hours of descendant cost in total.
 
-Draft has a direct cost of three hours. With a cutoff of `2099-12-31`, `champ pl release @alex '$3' 2099-12-31` returns only Draft in this example. The heading's two hours and its descendants' estimates are kept separate.
+Cost filters set a minimum. In this example, `champ pl release @alex '$2' 2099-12-31` returns the heading and Draft. Raising the minimum to `$3` returns only Draft.
 
 ## &&WBS
 
